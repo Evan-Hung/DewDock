@@ -145,12 +145,19 @@ namespace DewDock.UI
 
         private void SetupTrayIcon()
         {
-            _trayIcon = new Forms.NotifyIcon
+            try
             {
-                Icon = ShellIconHelper.CreateTrayIcon(),
-                Text = "DewDock 极简倒影桌面\nAlt+Shift+D: 切回原桌面\nAlt+Shift+H: 隐现 Dock\nAlt+Shift+S: 控制中心",
-                Visible = true
-            };
+                _trayIcon = new Forms.NotifyIcon
+                {
+                    Icon = ShellIconHelper.CreateTrayIcon(),
+                    Text = "DewDock 极简桌面 (Alt+Shift+D 切原桌面 / S 面板)",
+                    Visible = true
+                };
+            }
+            catch
+            {
+                _trayIcon = new Forms.NotifyIcon { Text = "DewDock", Visible = true };
+            }
             var m = new Forms.ContextMenuStrip();
             m.Items.Add("打开苹果风控制中心 (Alt+Shift+S)", null, (s, e) => Dispatcher.Invoke(new Action(ToggleControlCenter)));
             m.Items.Add("显示 / 隐藏 Dock (Alt+Shift+H)", null, (s, e) => Dispatcher.Invoke(new Action(ToggleDockVisibilityOnly)));
