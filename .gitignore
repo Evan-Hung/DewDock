@@ -1,0 +1,10 @@
+# Local user state & personal backups (never commit private data!)
+data/
+backup/
+dist/
+*.log
+
+# Keep custom_apps folder tracked via README.txt, ignore personal shortcuts
+custom_apps/*.lnk
+custom_apps/*.exe
+custom_apps/icons/

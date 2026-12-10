@@ -1,0 +1,49 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Windows;
+using DewDock.UI;
+
+namespace DewDock
+{
+    public static class Program
+    {
+        [STAThread]
+        public static void Main(string[] args)
+        {
+            string exeDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            // If launched from dist\ or bin\, root is parent; otherwise exeDir itself
+            string folderName = Path.GetFileName(exeDir);
+            string appRoot = (string.Equals(folderName, "dist", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(folderName, "bin", StringComparison.OrdinalIgnoreCase))
+                ? Directory.GetParent(exeDir).FullName
+                : exeDir;
+
+            if (args.Length >= 3 && args[0] == "--render-hero")
+            {
+                var app = new Application();
+                var dock = new DockWindow(appRoot, previewOnly: true);
+                dock.RenderHeroPreview(args[1], args[2]);
+                return;
+            }
+            if (args.Length >= 2 && args[0] == "--render-panel")
+            {
+                var app = new Application();
+                var dock = new DockWindow(appRoot, previewOnly: true);
+                var cc = new ControlCenterWindow(dock);
+                cc.RenderStandalonePreview(args[1]);
+                return;
+            }
+
+            bool createdNew;
+            using (var mutex = new Mutex(true, "DewDock_OpenSource_SingleInstance_Mutex", out createdNew))
+            {
+                if (!createdNew) return;
+                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                var win = new DockWindow(appRoot);
+                win.Show();
+                app.Run();
+            }
+        }
+    }
+}

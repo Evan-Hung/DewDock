@@ -1,0 +1,139 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace DewDock.Core
+{
+    public class AppConfig
+    {
+        // Dock settings
+        public double IconSize = 52.0;
+        public double BottomOffset = 78.0;
+        public double HorizontalOffset = 0.0;
+        public bool AllowFreeDrag = false;
+        public int VisibleCount = 12;
+        public bool FrequentOnly = false;
+        public bool ShowBackdropPill = false;
+        public double ReflectionOpacity = 0.76;
+
+        // Built-in Desktop Clock settings (zero Rainmeter dependency!)
+        public bool ShowClock = true;
+        public double ClockTopPercent = 0.15;     // 15% from top of primary screen
+        public double ClockFontSize = 92.0;       // 64 ~ 128
+        public string ClockWeight = "Bold";       // "Light", "Regular", "Bold"
+        public string ClockDateLocale = "EN";     // "EN" or "ZH"
+        public bool ClockLocked = true;           // true = click-through & immovable!
+
+        // Theme ("Dark" or "Light")
+        public string Theme = "Dark";
+
+        // General behavior
+        public bool AutoHideTaskbar = true;
+        public bool HideDesktopIcons = true;
+        public bool IncludePublicDesktop = true;
+        public bool ExcludeFolderShortcuts = true;
+
+        public static AppConfig Load(string path)
+        {
+            var cfg = new AppConfig();
+            try
+            {
+                if (!File.Exists(path)) return cfg;
+                foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+                {
+                    var line = raw.Trim();
+                    if (string.IsNullOrEmpty(line) || line.StartsWith("#")) continue;
+                    var parts = line.Split(new[] { '=' }, 2);
+                    if (parts.Length != 2) continue;
+                    string k = parts[0].Trim(), v = parts[1].Trim();
+                    switch (k)
+                    {
+                        case "IconSize": double.TryParse(v, out cfg.IconSize); break;
+                        case "BottomOffset": double.TryParse(v, out cfg.BottomOffset); break;
+                        case "HorizontalOffset": double.TryParse(v, out cfg.HorizontalOffset); break;
+                        case "AllowFreeDrag": bool.TryParse(v, out cfg.AllowFreeDrag); break;
+                        case "VisibleCount": int.TryParse(v, out cfg.VisibleCount); break;
+                        case "FrequentOnly": bool.TryParse(v, out cfg.FrequentOnly); break;
+                        case "ShowBackdropPill": bool.TryParse(v, out cfg.ShowBackdropPill); break;
+                        case "ReflectionOpacity": double.TryParse(v, out cfg.ReflectionOpacity); break;
+                        case "ShowClock": bool.TryParse(v, out cfg.ShowClock); break;
+                        case "ClockTopPercent": double.TryParse(v, out cfg.ClockTopPercent); break;
+                        case "ClockFontSize": double.TryParse(v, out cfg.ClockFontSize); break;
+                        case "ClockWeight": cfg.ClockWeight = v; break;
+                        case "ClockDateLocale": cfg.ClockDateLocale = v; break;
+                        case "ClockLocked": bool.TryParse(v, out cfg.ClockLocked); break;
+                        case "Theme": cfg.Theme = v; break;
+                        case "AutoHideTaskbar": bool.TryParse(v, out cfg.AutoHideTaskbar); break;
+                        case "HideDesktopIcons": bool.TryParse(v, out cfg.HideDesktopIcons); break;
+                        case "IncludePublicDesktop": bool.TryParse(v, out cfg.IncludePublicDesktop); break;
+                        case "ExcludeFolderShortcuts": bool.TryParse(v, out cfg.ExcludeFolderShortcuts); break;
+                    }
+                }
+            }
+            catch { }
+            return cfg;
+        }
+
+        public void Save(string path)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                var sb = new StringBuilder();
+                sb.AppendLine("# DewDock Configuration (Human & AI-DIY Friendly)");
+                sb.AppendLine("IconSize=" + IconSize);
+                sb.AppendLine("BottomOffset=" + BottomOffset);
+                sb.AppendLine("HorizontalOffset=" + HorizontalOffset);
+                sb.AppendLine("AllowFreeDrag=" + AllowFreeDrag);
+                sb.AppendLine("VisibleCount=" + VisibleCount);
+                sb.AppendLine("FrequentOnly=" + FrequentOnly);
+                sb.AppendLine("ShowBackdropPill=" + ShowBackdropPill);
+                sb.AppendLine("ReflectionOpacity=" + ReflectionOpacity);
+                sb.AppendLine("ShowClock=" + ShowClock);
+                sb.AppendLine("ClockTopPercent=" + ClockTopPercent.ToString("F3"));
+                sb.AppendLine("ClockFontSize=" + ClockFontSize);
+                sb.AppendLine("ClockWeight=" + ClockWeight);
+                sb.AppendLine("ClockDateLocale=" + ClockDateLocale);
+                sb.AppendLine("ClockLocked=" + ClockLocked);
+                sb.AppendLine("Theme=" + Theme);
+                sb.AppendLine("AutoHideTaskbar=" + AutoHideTaskbar);
+                sb.AppendLine("HideDesktopIcons=" + HideDesktopIcons);
+                sb.AppendLine("IncludePublicDesktop=" + IncludePublicDesktop);
+                sb.AppendLine("ExcludeFolderShortcuts=" + ExcludeFolderShortcuts);
+                File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+    }
+
+    public static class ListFileStore
+    {
+        public static List<string> ReadLines(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return new List<string>();
+                return File.ReadAllLines(path, Encoding.UTF8)
+                    .Select(l => l.Trim())
+                    .Where(l => !string.IsNullOrEmpty(l) && !l.StartsWith("#"))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+            catch { return new List<string>(); }
+        }
+
+        public static void WriteLines(string path, string headerComment, IEnumerable<string> items)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                var lines = new List<string> { "# " + headerComment };
+                lines.AddRange(items);
+                File.WriteAllLines(path, lines, new UTF8Encoding(true));
+            }
+            catch { }
+        }
+    }
+}

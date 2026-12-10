@@ -1,0 +1,901 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using DewDock.Core;
+using Path = System.IO.Path;
+using Forms = System.Windows.Forms;
+
+namespace DewDock.UI
+{
+    public class DockWindow : Window
+    {
+        private readonly string _appRootDir;
+        private readonly string _dataDir;
+        private readonly string _customAppsDir;
+        private readonly string _backupDir;
+        private readonly string _configPath;
+        private readonly string _orderPath;
+        private readonly string _hiddenPath;
+        private readonly string _newPath;
+
+        public AppConfig Config;
+        private List<string> _customOrder = new List<string>();
+        private HashSet<string> _hiddenApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private HashSet<string> _newApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private List<DockItemData> _allDiscoveredApps = new List<DockItemData>();
+        private List<DockItemData> _visibleScrollApps = new List<DockItemData>();
+        private readonly List<FileSystemWatcher> _watchers = new List<FileSystemWatcher>();
+        private DispatcherTimer _watchDebounce;
+
+        public int NewAppCount { get { return _newApps.Count; } }
+
+        private ClockWindow _clockWindow;
+        private ControlCenterWindow _activeControlCenter;
+        private Forms.NotifyIcon _trayIcon;
+
+        private ScrollViewer _scroller;
+        private StackPanel _scrollPanel;
+        private StackPanel _leftPanel;
+        private StackPanel _rightPanel;
+        private Border _tooltipBorder;
+        private TextBlock _tooltipText;
+        private Border _scrollTrack;
+        private Border _scrollThumb;
+        private Button _btnLeft;
+        private Button _btnRight;
+        private Border _outerShell;
+
+        private bool _inOriginalMode = false;
+        private bool _userHiddenDockOnly = false;
+        private bool _reallyExiting = false;
+
+        private double _targetOffset = 0;
+        private double _currentOffset = 0;
+        private bool _animatingScroll = false;
+
+        private Point _dragStartPoint;
+        private string _draggingAppName = null;
+        private bool _wasDragged = false;
+
+        private const int HK_TOGGLE_MODE = 9101; // Alt+Shift+D
+        private const int HK_TOGGLE_DOCK = 9102; // Alt+Shift+H
+        private const int HK_OPEN_PANEL  = 9103; // Alt+Shift+S
+
+        public DockWindow(string appRootDir, bool previewOnly = false)
+        {
+            _appRootDir = appRootDir;
+            _dataDir = Path.Combine(appRootDir, "data");
+            _customAppsDir = Path.Combine(appRootDir, "custom_apps");
+            _backupDir = Path.Combine(appRootDir, "backup");
+            Directory.CreateDirectory(_dataDir);
+            Directory.CreateDirectory(_customAppsDir);
+
+            _configPath = Path.Combine(_dataDir, "config.ini");
+            _orderPath = Path.Combine(_dataDir, "order.txt");
+            _hiddenPath = Path.Combine(_dataDir, "hidden.txt");
+            _newPath = Path.Combine(_dataDir, "new_apps.txt");
+
+            Config = AppConfig.Load(_configPath);
+            AppleTheme.IsLight = string.Equals(Config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            _customOrder = ListFileStore.ReadLines(_orderPath);
+            _hiddenApps = new HashSet<string>(ListFileStore.ReadLines(_hiddenPath), StringComparer.OrdinalIgnoreCase);
+            _newApps = new HashSet<string>(ListFileStore.ReadLines(_newPath), StringComparer.OrdinalIgnoreCase);
+
+            Title = "DewDock";
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ShowInTaskbar = false;
+            ResizeMode = ResizeMode.NoResize;
+            Topmost = false;
+            ShowActivated = false;
+            AllowDrop = true;
+
+            BuildUI();
+            PopulateItems();
+            PositionWindow();
+
+            if (previewOnly) return;
+
+            // Back up user's original desktop layout BEFORE changing anything!
+            NativeWin32.EnsureFirstRunBackup(_backupDir);
+
+            // Launch built-in native ClockWindow (Zero Rainmeter needed!)
+            _clockWindow = new ClockWindow(Config, SaveConfigPublic);
+            if (Config.ShowClock) _clockWindow.Show();
+
+            // Apply initial minimalist desktop preferences
+            if (Config.AutoHideTaskbar) NativeWin32.SetTaskbarAutoHide(true);
+            if (Config.HideDesktopIcons) NativeWin32.SetDesktopIconsHidden(true);
+
+            SetupTrayIcon();
+            SetupFileWatchers();
+            SourceInitialized += OnSourceInitialized;
+            Loaded += (s, e) => { PositionWindow(); UpdateScrollIndicators(); PinBottom(); };
+            Closing += (s, e) =>
+            {
+                if (!_reallyExiting) { e.Cancel = true; ToggleDockVisibilityOnly(); return; }
+                CleanupResources();
+            };
+
+            var watchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+            watchdog.Tick += (s, e) =>
+            {
+                if (!_inOriginalMode && !_userHiddenDockOnly)
+                {
+                    if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                    PinBottom();
+                }
+            };
+            watchdog.Start();
+        }
+
+        private void SetupTrayIcon()
+        {
+            _trayIcon = new Forms.NotifyIcon
+            {
+                Icon = ShellIconHelper.CreateTrayIcon(),
+                Text = "DewDock 极简倒影桌面\nAlt+Shift+D: 切回原桌面\nAlt+Shift+H: 隐现 Dock\nAlt+Shift+S: 控制中心",
+                Visible = true
+            };
+            var m = new Forms.ContextMenuStrip();
+            m.Items.Add("打开苹果风控制中心 (Alt+Shift+S)", null, (s, e) => Dispatcher.Invoke(new Action(ToggleControlCenter)));
+            m.Items.Add("显示 / 隐藏 Dock (Alt+Shift+H)", null, (s, e) => Dispatcher.Invoke(new Action(ToggleDockVisibilityOnly)));
+            m.Items.Add("一键切换：DewDock ⇄ 原始桌面 (Alt+Shift+D)", null, (s, e) => Dispatcher.Invoke(new Action(ToggleMinimalVsOriginalMode)));
+            m.Items.Add(new Forms.ToolStripSeparator());
+            m.Items.Add("自定义图标顺序...", null, (s, e) => Dispatcher.Invoke(new Action(OpenOrderManager)));
+            m.Items.Add("打开自定义软件目录 (custom_apps)", null, (s, e) => { try { Process.Start("explorer.exe", "\"" + _customAppsDir + "\""); } catch { } });
+            m.Items.Add(new Forms.ToolStripSeparator());
+            m.Items.Add("彻底退出 DewDock", null, (s, e) => Dispatcher.Invoke(new Action(ShutdownCompletely)));
+            _trayIcon.ContextMenuStrip = m;
+            _trayIcon.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) Dispatcher.Invoke(new Action(ToggleControlCenter)); };
+        }
+
+        private void CleanupResources()
+        {
+            foreach (var w in _watchers) { try { w.EnableRaisingEvents = false; w.Dispose(); } catch { } }
+            _watchers.Clear();
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    NativeWin32.UnregisterHotKey(hwnd, HK_TOGGLE_MODE);
+                    NativeWin32.UnregisterHotKey(hwnd, HK_TOGGLE_DOCK);
+                    NativeWin32.UnregisterHotKey(hwnd, HK_OPEN_PANEL);
+                }
+            }
+            catch { }
+            if (_clockWindow != null) { try { _clockWindow.Close(); } catch { } _clockWindow = null; }
+            if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); _trayIcon = null; }
+        }
+
+        private void SetupFileWatchers()
+        {
+            _watchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+            _watchDebounce.Tick += (s, e) => { _watchDebounce.Stop(); OnWatchedFoldersChanged(); };
+
+            var dirs = new List<string> { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), _customAppsDir };
+            if (Config.IncludePublicDesktop) dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
+
+            foreach (var d in dirs)
+            {
+                if (!Directory.Exists(d)) continue;
+                try
+                {
+                    var w = new FileSystemWatcher(d) { IncludeSubdirectories = false, NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite };
+                    FileSystemEventHandler handler = (s, e) =>
+                    {
+                        string ext = Path.GetExtension(e.FullPath ?? "").ToLowerInvariant();
+                        if (ext == ".lnk" || ext == ".exe")
+                            Dispatcher.BeginInvoke(new Action(() => { _watchDebounce.Stop(); _watchDebounce.Start(); }));
+                    };
+                    w.Created += handler; w.Deleted += handler;
+                    w.Renamed += (s, e) => Dispatcher.BeginInvoke(new Action(() => { _watchDebounce.Stop(); _watchDebounce.Start(); }));
+                    w.EnableRaisingEvents = true;
+                    _watchers.Add(w);
+                }
+                catch { }
+            }
+        }
+
+        private void OnWatchedFoldersChanged()
+        {
+            var prevKnown = new HashSet<string>(_customOrder, StringComparer.OrdinalIgnoreCase);
+            var newlyFound = new List<string>();
+            var latest = DiscoverApps(prevKnown, newlyFound);
+            if (newlyFound.Count > 0)
+            {
+                int insertPos = Math.Min(Config.VisibleCount, _customOrder.Count);
+                foreach (var nm in newlyFound)
+                {
+                    _newApps.Add(nm);
+                    _customOrder.RemoveAll(x => string.Equals(x, nm, StringComparison.OrdinalIgnoreCase));
+                    _customOrder.Insert(insertPos, nm);
+                    insertPos++;
+                }
+                SaveLists();
+                PopulateItems(true);
+                if (_trayIcon != null)
+                    _trayIcon.ShowBalloonTip(3200, "DewDock 发现新应用", string.Join("、", newlyFound.Take(3)) + " 已收录到可选列表（标蓝 NEW），打开排序管理器可拖到首屏！", Forms.ToolTipIcon.Info);
+            }
+            else if (latest.Count != _allDiscoveredApps.Count) PopulateItems(true);
+        }
+
+        private void OnSourceInitialized(object sender, EventArgs e)
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            NativeWin32.SetClickThrough(hwnd, false);
+            NativeWin32.RegisterHotKey(hwnd, HK_TOGGLE_MODE, NativeWin32.MOD_ALT | NativeWin32.MOD_SHIFT, (uint)'D');
+            NativeWin32.RegisterHotKey(hwnd, HK_TOGGLE_DOCK, NativeWin32.MOD_ALT | NativeWin32.MOD_SHIFT, (uint)'H');
+            NativeWin32.RegisterHotKey(hwnd, HK_OPEN_PANEL,  NativeWin32.MOD_ALT | NativeWin32.MOD_SHIFT, (uint)'S');
+            HwndSource src = HwndSource.FromHwnd(hwnd);
+            if (src != null) src.AddHook(WndProc);
+            PinBottom();
+        }
+
+        private void PinBottom() { NativeWin32.PinWindowToDesktopBottom(new WindowInteropHelper(this).Handle); }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == NativeWin32.WM_HOTKEY)
+            {
+                int id = wParam.ToInt32();
+                if (id == HK_TOGGLE_MODE) ToggleMinimalVsOriginalMode();
+                else if (id == HK_TOGGLE_DOCK) ToggleDockVisibilityOnly();
+                else if (id == HK_OPEN_PANEL) ToggleControlCenter();
+                handled = true;
+            }
+            else if (msg == NativeWin32.WM_WINDOWPOSCHANGING)
+            {
+                var wp = (NativeWin32.WINDOWPOS)Marshal.PtrToStructure(lParam, typeof(NativeWin32.WINDOWPOS));
+                wp.hwndInsertAfter = NativeWin32.HWND_BOTTOM;
+                wp.flags |= NativeWin32.SWP_NOACTIVATE;
+                Marshal.StructureToPtr(wp, lParam, true);
+            }
+            return IntPtr.Zero;
+        }
+
+        // --- Public Control Center Hooks ---
+        public void SaveConfigPublic() { Config.Save(_configPath); }
+        private void SaveLists()
+        {
+            ListFileStore.WriteLines(_orderPath, "DewDock Custom Order (First " + Config.VisibleCount + " appear on page 1)", _customOrder);
+            ListFileStore.WriteLines(_hiddenPath, "DewDock Hidden Apps (Original shortcuts stay untouched)", _hiddenApps.OrderBy(s => s));
+            ListFileStore.WriteLines(_newPath, "Newly Detected Apps", _newApps.OrderBy(s => s));
+        }
+
+        public void SetBottomOffset(double v, bool saveNow = true) { Config.BottomOffset = Math.Max(8, Math.Min(450, v)); if (saveNow) SaveConfigPublic(); PositionWindow(); }
+        public void SetAllowFreeDrag(bool v) { Config.AllowFreeDrag = v; SaveConfigPublic(); }
+        public void ResetHorizontalCenter() { Config.HorizontalOffset = 0; SaveConfigPublic(); PositionWindow(); }
+        public void SetIconSize(double v) { Config.IconSize = v; SaveConfigPublic(); PopulateItems(true); }
+        public void SetVisibleCount(int v) { Config.VisibleCount = v; SaveConfigPublic(); PopulateItems(true); }
+        public void SetFrequentOnly(bool v) { Config.FrequentOnly = v; SaveConfigPublic(); PopulateItems(false); }
+        public void SetBackdropPill(bool v) { Config.ShowBackdropPill = v; SaveConfigPublic(); ApplyBackdropStyle(); }
+        public void SetLightTheme(bool isLight) { AppleTheme.IsLight = isLight; Config.Theme = isLight ? "Light" : "Dark"; SaveConfigPublic(); }
+        public void ToggleDesktopIcons() { NativeWin32.SetDesktopIconsHidden(!NativeWin32.AreDesktopIconsHidden()); }
+        public bool IsAutoStartEnabled() { return NativeWin32.IsAutoStartEnabled(); }
+        public void SetAutoStart(bool enable) { NativeWin32.SetAutoStart(enable, Process.GetCurrentProcess().MainModule.FileName); }
+
+        public void SetShowClock(bool show)
+        {
+            Config.ShowClock = show;
+            SaveConfigPublic();
+            if (_clockWindow == null) return;
+            if (show && !_inOriginalMode) { _clockWindow.ApplySettings(); _clockWindow.Show(); }
+            else _clockWindow.Hide();
+        }
+        public void SetClockWeight(string w) { Config.ClockWeight = w; SaveConfigPublic(); if (_clockWindow != null) _clockWindow.ApplySettings(); }
+        public void SetClockLocale(string loc) { Config.ClockDateLocale = loc; SaveConfigPublic(); if (_clockWindow != null) _clockWindow.ApplySettings(); }
+        public void SetClockLocked(bool locked) { Config.ClockLocked = locked; SaveConfigPublic(); if (_clockWindow != null) _clockWindow.ApplyClickThrough(); }
+
+        public void ToggleDockVisibilityOnly()
+        {
+            if (_inOriginalMode) { ToggleMinimalVsOriginalMode(); return; }
+            _userHiddenDockOnly = !_userHiddenDockOnly;
+            Visibility = _userHiddenDockOnly ? Visibility.Hidden : Visibility.Visible;
+            if (!_userHiddenDockOnly) PinBottom();
+            else if (_trayIcon != null) _trayIcon.ShowBalloonTip(2000, "DewDock 已隐藏", "按 Alt+Shift+H 或点右下角蓝色图标即可召回！", Forms.ToolTipIcon.Info);
+        }
+
+        public void ToggleMinimalVsOriginalMode()
+        {
+            _inOriginalMode = !_inOriginalMode;
+            if (_inOriginalMode)
+            {
+                Visibility = Visibility.Hidden;
+                _userHiddenDockOnly = false;
+                if (_clockWindow != null) _clockWindow.Hide();
+                NativeWin32.SetTaskbarAutoHide(false);
+                NativeWin32.SetDesktopIconsHidden(false);
+                if (_trayIcon != null) _trayIcon.ShowBalloonTip(2500, "已切换回原始原生桌面", "随时再按 Alt+Shift+D 立刻回到 DewDock 极简模式！", Forms.ToolTipIcon.Info);
+            }
+            else
+            {
+                if (Config.AutoHideTaskbar) NativeWin32.SetTaskbarAutoHide(true);
+                if (Config.HideDesktopIcons) NativeWin32.SetDesktopIconsHidden(true);
+                _userHiddenDockOnly = false;
+                Visibility = Visibility.Visible;
+                PinBottom();
+                if (_clockWindow != null && Config.ShowClock) { _clockWindow.ApplySettings(); _clockWindow.Show(); }
+            }
+        }
+
+        public void ShutdownCompletely()
+        {
+            // Restore native desktop nicely before exiting if user didn't already
+            NativeWin32.SetTaskbarAutoHide(false);
+            NativeWin32.SetDesktopIconsHidden(false);
+            _reallyExiting = true;
+            CleanupResources();
+            Application.Current.Shutdown();
+        }
+
+        public void ToggleControlCenter()
+        {
+            if (_activeControlCenter != null && _activeControlCenter.IsVisible) { _activeControlCenter.Close(); _activeControlCenter = null; return; }
+            _activeControlCenter = new ControlCenterWindow(this);
+            _activeControlCenter.Closed += (s, e) => _activeControlCenter = null;
+            _activeControlCenter.Show();
+            double rx = (Visibility == Visibility.Visible) ? (Left + Width) : (SystemParameters.PrimaryScreenWidth - 28);
+            double ty = (Visibility == Visibility.Visible) ? Top : (SystemParameters.PrimaryScreenHeight - 60);
+            _activeControlCenter.PositionAboveDock(rx, ty);
+            _activeControlCenter.Activate();
+        }
+
+        private void BuildUI()
+        {
+            var root = new Grid { Background = Brushes.Transparent };
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(14) });
+
+            _tooltipText = new TextBlock { Foreground = Brushes.White, FontFamily = AppleTheme.FontCN, FontSize = 12.5, FontWeight = FontWeights.Medium, TextAlignment = TextAlignment.Center };
+            _tooltipBorder = new Border
+            {
+                Child = _tooltipText,
+                Background = new SolidColorBrush(Color.FromArgb(205, 22, 26, 34)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(75, 255, 255, 255)),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(11), Padding = new Thickness(12, 4, 12, 4),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 4),
+                Opacity = 0, IsHitTestVisible = false,
+                Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 2, Opacity = 0.45, Color = Colors.Black }
+            };
+            Grid.SetRow(_tooltipBorder, 0);
+            root.Children.Add(_tooltipBorder);
+
+            _outerShell = new Border { CornerRadius = new CornerRadius(22), Padding = new Thickness(10, 8, 10, 2), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, AllowDrop = true };
+            ApplyBackdropStyle();
+
+            var dockRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+            _leftPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+            dockRow.Children.Add(_leftPanel);
+            dockRow.Children.Add(CreateVerticalDivider());
+
+            _btnLeft = CreateScrollArrow("‹", -1);
+            dockRow.Children.Add(_btnLeft);
+
+            _scrollPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+            _scroller = new ScrollViewer
+            {
+                Content = _scrollPanel, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                CanContentScroll = false, Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Top, ClipToBounds = true
+            };
+            _scroller.PreviewMouseWheel += OnDockMouseWheel;
+            _scroller.ScrollChanged += (s, e) => UpdateScrollIndicators();
+            dockRow.Children.Add(_scroller);
+
+            _btnRight = CreateScrollArrow("›", +1);
+            dockRow.Children.Add(_btnRight);
+
+            dockRow.Children.Add(CreateVerticalDivider());
+            _rightPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+            dockRow.Children.Add(_rightPanel);
+
+            _outerShell.Child = dockRow;
+            _outerShell.PreviewMouseWheel += OnDockMouseWheel;
+            _outerShell.MouseRightButtonUp += (s, e) => { ToggleControlCenter(); e.Handled = true; };
+            _outerShell.Drop += OnExternalFilesDropped;
+            _outerShell.PreviewMouseLeftButtonDown += (s, e) =>
+            {
+                if (Config.AllowFreeDrag || ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt))
+                {
+                    try
+                    {
+                        DragMove();
+                        Config.HorizontalOffset = Math.Round((Left + Width / 2.0) - (SystemParameters.PrimaryScreenWidth / 2.0));
+                        Config.BottomOffset = Math.Round(Math.Max(8, SystemParameters.PrimaryScreenHeight - Height - Top));
+                        SaveConfigPublic();
+                        PinBottom();
+                        e.Handled = true;
+                    }
+                    catch { }
+                }
+            };
+
+            Grid.SetRow(_outerShell, 1);
+            root.Children.Add(_outerShell);
+
+            _scrollTrack = new Border
+            {
+                Width = 120, Height = 4, CornerRadius = new CornerRadius(2),
+                Background = new SolidColorBrush(Color.FromArgb(65, 255, 255, 255)),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 2, 0, 0), IsHitTestVisible = false
+            };
+            _scrollThumb = new Border { Width = 40, Height = 4, CornerRadius = new CornerRadius(2), Background = new SolidColorBrush(Color.FromArgb(215, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Left };
+            _scrollTrack.Child = _scrollThumb;
+            Grid.SetRow(_scrollTrack, 2);
+            root.Children.Add(_scrollTrack);
+
+            Content = root;
+        }
+
+        private void ApplyBackdropStyle()
+        {
+            if (Config.ShowBackdropPill)
+            {
+                _outerShell.Background = new SolidColorBrush(Color.FromArgb(88, 20, 24, 34));
+                _outerShell.BorderBrush = new SolidColorBrush(Color.FromArgb(72, 255, 255, 255));
+                _outerShell.BorderThickness = new Thickness(1);
+            }
+            else
+            {
+                _outerShell.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+                _outerShell.BorderBrush = null;
+                _outerShell.BorderThickness = new Thickness(0);
+            }
+        }
+
+        private UIElement CreateVerticalDivider()
+        {
+            double h = Config.IconSize * 0.72;
+            var stack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(7, 10, 7, 0) };
+            stack.Children.Add(new Rectangle { Width = 1.3, Height = h, Fill = new SolidColorBrush(Color.FromArgb(115, 255, 255, 255)), RadiusX = 0.6, RadiusY = 0.6 });
+            stack.Children.Add(new Rectangle { Width = 1.3, Height = h * 0.45, Margin = new Thickness(0, 6, 0, 0), Fill = new LinearGradientBrush(Color.FromArgb(55, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90) });
+            return stack;
+        }
+
+        private Button CreateScrollArrow(string glyph, int dir)
+        {
+            var btn = new Button
+            {
+                Content = new TextBlock
+                {
+                    Text = glyph, FontFamily = new FontFamily("Segoe UI"), FontSize = 24, FontWeight = FontWeights.Light, Foreground = Brushes.White,
+                    VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, -4, 0, 0),
+                    Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 1, Opacity = 0.7, Color = Colors.Black }
+                },
+                Width = 24, Height = Config.IconSize + 10, Margin = new Thickness(1, 4, 1, 0), VerticalAlignment = VerticalAlignment.Top,
+                Background = Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = Cursors.Hand, Opacity = 0.78, Focusable = false
+            };
+            var tpl = new ControlTemplate(typeof(Button));
+            var bd = new FrameworkElementFactory(typeof(Border)); bd.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter)); cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center); cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp); tpl.VisualTree = bd; btn.Template = tpl;
+            btn.MouseEnter += (s, e) => btn.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(140)));
+            btn.MouseLeave += (s, e) => btn.BeginAnimation(OpacityProperty, new DoubleAnimation(0.78, TimeSpan.FromMilliseconds(180)));
+            btn.Click += (s, e) => ScrollTargetBy(dir * 4 * ItemSlotWidth);
+            return btn;
+        }
+
+        private double ItemSlotWidth { get { return Config.IconSize + 14.0; } }
+
+        public void PopulateItems(bool preserveScroll = false)
+        {
+            double prevOffset = _scroller.HorizontalOffset;
+            _leftPanel.Children.Clear();
+            _scrollPanel.Children.Clear();
+            _rightPanel.Children.Clear();
+
+            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            string explorerExe = Path.Combine(winDir, "explorer.exe");
+            string taskmgrExe = Path.Combine(winDir, @"System32\Taskmgr.exe");
+
+            foreach (var it in new[] {
+                new DockItemData { Name = "文件资源管理器", FullPath = explorerExe, SpecialAction = "EXPLORER", Icon = ShellIconHelper.GetHighResIcon(explorerExe, 256) },
+                new DockItemData { Name = "任务管理器", FullPath = taskmgrExe, SpecialAction = "TASKMGR", Icon = ShellIconHelper.GetHighResIcon(taskmgrExe, 256) }
+            }) _leftPanel.Children.Add(CreateDockIconVisual(it, false));
+
+            _allDiscoveredApps = DiscoverApps();
+            _customOrder = _allDiscoveredApps.Select(a => a.Name).ToList();
+
+            var apps = _allDiscoveredApps.Where(a => !_hiddenApps.Contains(a.Name)).ToList();
+            if (Config.FrequentOnly && apps.Count > Config.VisibleCount) apps = apps.Take(Config.VisibleCount).ToList();
+            _visibleScrollApps = apps;
+
+            foreach (var it in apps) _scrollPanel.Children.Add(CreateDockIconVisual(it, true));
+
+            foreach (var it in new[] {
+                new DockItemData { Name = "自定义软件入口 (custom_apps)", FullPath = _customAppsDir, SpecialAction = "CUSTOM_DIR", Icon = ShellIconHelper.CreateLaunchpadIcon() },
+                new DockItemData { Name = "DewDock 控制中心 (Alt+Shift+S)", SpecialAction = "SETTINGS", Icon = ShellIconHelper.CreateSettingsToggleIcon() }
+            }) _rightPanel.Children.Add(CreateDockIconVisual(it, false));
+
+            int showCnt = Math.Min(Math.Max(6, Config.VisibleCount), Math.Max(1, apps.Count));
+            _scroller.Width = showCnt * ItemSlotWidth;
+
+            if (apps.Count > showCnt)
+            {
+                _scroller.OpacityMask = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new GradientStop(Color.FromArgb(40, 255, 255, 255), 0.0), new GradientStop(Colors.White, 0.035),
+                        new GradientStop(Colors.White, 0.965), new GradientStop(Color.FromArgb(40, 255, 255, 255), 1.0)
+                    }
+                };
+            }
+            else _scroller.OpacityMask = null;
+
+            PositionWindow();
+            if (preserveScroll)
+            {
+                _targetOffset = Math.Min(prevOffset, Math.Max(0, _scroller.ScrollableWidth));
+                _currentOffset = _targetOffset;
+                _scroller.ScrollToHorizontalOffset(_targetOffset);
+            }
+            else { _targetOffset = 0; _currentOffset = 0; _scroller.ScrollToHorizontalOffset(0); }
+            UpdateScrollIndicators();
+        }
+
+        private List<DockItemData> DiscoverApps(HashSet<string> detectNewAgainst = null, List<string> outNewNames = null)
+        {
+            var dict = new Dictionary<string, DockItemData>(StringComparer.OrdinalIgnoreCase);
+            var dirs = new List<string> { _customAppsDir, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) };
+            if (Config.IncludePublicDesktop) dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
+
+            foreach (var dir in dirs)
+            {
+                if (!Directory.Exists(dir)) continue;
+                foreach (var file in Directory.GetFiles(dir))
+                {
+                    string ext = Path.GetExtension(file).ToLowerInvariant();
+                    if (ext != ".lnk" && ext != ".exe") continue;
+                    if (Config.ExcludeFolderShortcuts && ShellIconHelper.IsFolderShortcut(file)) continue;
+                    string baseName = Path.GetFileNameWithoutExtension(file);
+                    if (dict.ContainsKey(baseName)) continue;
+
+                    dict[baseName] = new DockItemData { Name = baseName, FullPath = file, Icon = ShellIconHelper.GetHighResIcon(file, 256) };
+                    if (detectNewAgainst != null && outNewNames != null && !detectNewAgainst.Contains(baseName)) outNewNames.Add(baseName);
+                }
+            }
+
+            var ordered = new List<DockItemData>();
+            foreach (var name in _customOrder) { if (dict.ContainsKey(name)) { ordered.Add(dict[name]); dict.Remove(name); } }
+            foreach (var kv in dict.OrderBy(k => k.Key, StringComparer.CurrentCultureIgnoreCase)) ordered.Add(kv.Value);
+            return ordered;
+        }
+
+        private void OnExternalFilesDropped(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            try
+            {
+                string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files == null || files.Length == 0) return;
+                Directory.CreateDirectory(_customAppsDir);
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                var added = new List<string>();
+                foreach (var f in files)
+                {
+                    if (!File.Exists(f)) continue;
+                    string ext = Path.GetExtension(f).ToLowerInvariant();
+                    string baseName = Path.GetFileNameWithoutExtension(f);
+                    string dstLnk = Path.Combine(_customAppsDir, baseName + ".lnk");
+                    if (ext == ".lnk") { File.Copy(f, dstLnk, true); added.Add(baseName); }
+                    else if (ext == ".exe" || ext == ".bat")
+                    {
+                        dynamic sc = shell.CreateShortcut(dstLnk);
+                        sc.TargetPath = f; sc.WorkingDirectory = Path.GetDirectoryName(f); sc.Save();
+                        added.Add(baseName);
+                    }
+                }
+                if (added.Count > 0)
+                {
+                    foreach (var nm in added)
+                    {
+                        _newApps.Add(nm); _hiddenApps.Remove(nm);
+                        if (!_customOrder.Any(x => string.Equals(x, nm, StringComparison.OrdinalIgnoreCase)))
+                            _customOrder.Insert(Math.Min(Config.VisibleCount, _customOrder.Count), nm);
+                    }
+                    SaveLists(); PopulateItems(true);
+                }
+            }
+            catch { }
+        }
+
+        private void ReorderApp(string srcName, string dstName)
+        {
+            if (string.Equals(srcName, dstName, StringComparison.OrdinalIgnoreCase)) return;
+            int s = _customOrder.FindIndex(n => string.Equals(n, srcName, StringComparison.OrdinalIgnoreCase));
+            int d = _customOrder.FindIndex(n => string.Equals(n, dstName, StringComparison.OrdinalIgnoreCase));
+            if (s < 0 || d < 0) return;
+            string item = _customOrder[s]; _customOrder.RemoveAt(s); _customOrder.Insert(d, item);
+            SaveLists(); PopulateItems(true);
+        }
+
+        private void MoveVisibleAppBy(string appName, int delta)
+        {
+            int idx = _visibleScrollApps.FindIndex(a => string.Equals(a.Name, appName, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0) return;
+            int target = Math.Max(0, Math.Min(_visibleScrollApps.Count - 1, idx + delta));
+            if (target != idx) ReorderApp(appName, _visibleScrollApps[target].Name);
+        }
+
+        private void MoveAppToTop(string appName)
+        {
+            int s = _customOrder.FindIndex(n => string.Equals(n, appName, StringComparison.OrdinalIgnoreCase));
+            if (s <= 0) return;
+            string item = _customOrder[s]; _customOrder.RemoveAt(s); _customOrder.Insert(0, item);
+            SaveLists(); PopulateItems(false);
+        }
+
+        private UIElement CreateDockIconVisual(DockItemData item, bool isScrollableApp)
+        {
+            double sz = Config.IconSize;
+            double reflH = Math.Round(sz * 0.56);
+
+            var slot = new Grid { Width = ItemSlotWidth, Height = sz + reflH + 14, Background = Brushes.Transparent, Cursor = Cursors.Hand, ClipToBounds = false, AllowDrop = isScrollableApp };
+            var stack = new StackPanel { Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 8, 0, 0) };
+
+            var iconScale = new ScaleTransform(1.0, 1.0);
+            var iconShift = new TranslateTransform(0, 0);
+            var iconGroup = new TransformGroup(); iconGroup.Children.Add(iconScale); iconGroup.Children.Add(iconShift);
+
+            var mainImg = new Image
+            {
+                Source = item.Icon, Width = sz, Height = sz, Stretch = Stretch.Uniform,
+                RenderTransformOrigin = new Point(0.5, 0.85), RenderTransform = iconGroup,
+                Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 3, Opacity = 0.42, Color = Colors.Black }
+            };
+            RenderOptions.SetBitmapScalingMode(mainImg, BitmapScalingMode.HighQuality);
+            stack.Children.Add(mainImg);
+
+            var reflShift = new TranslateTransform(0, 0);
+            var reflGroup = new TransformGroup(); reflGroup.Children.Add(new ScaleTransform(1.0, -1.0)); reflGroup.Children.Add(reflShift);
+            var reflImg = new Image
+            {
+                Source = item.Icon, Width = sz, Height = sz, Stretch = Stretch.Uniform,
+                RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = reflGroup, IsHitTestVisible = false,
+                Opacity = Config.ReflectionOpacity, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -(sz - reflH), 0, 0)
+            };
+            RenderOptions.SetBitmapScalingMode(reflImg, BitmapScalingMode.HighQuality);
+
+            var reflClip = new Grid
+            {
+                Width = sz, Height = reflH, Margin = new Thickness(0, 1, 0, 0), ClipToBounds = true, IsHitTestVisible = false,
+                OpacityMask = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0.5, 0.0), EndPoint = new Point(0.5, 1.0),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new GradientStop(Color.FromArgb(215, 255, 255, 255), 0.0),
+                        new GradientStop(Color.FromArgb(95, 255, 255, 255), 0.44),
+                        new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.0)
+                    }
+                }
+            };
+            reflClip.Children.Add(reflImg);
+            stack.Children.Add(reflClip);
+            slot.Children.Add(stack);
+
+            var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+            var durIn = TimeSpan.FromMilliseconds(130); var durOut = TimeSpan.FromMilliseconds(170);
+
+            slot.MouseEnter += (s, e) =>
+            {
+                iconScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.18, durIn) { EasingFunction = ease });
+                iconScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.18, durIn) { EasingFunction = ease });
+                iconShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-6.0, durIn) { EasingFunction = ease });
+                reflShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(4.0, durIn) { EasingFunction = ease });
+                reflImg.BeginAnimation(OpacityProperty, new DoubleAnimation(Config.ReflectionOpacity * 0.55, durIn));
+                ShowTooltip(item.Name);
+            };
+            slot.MouseLeave += (s, e) =>
+            {
+                iconScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, durOut) { EasingFunction = ease });
+                iconScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, durOut) { EasingFunction = ease });
+                iconShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, durOut) { EasingFunction = ease });
+                reflShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, durOut) { EasingFunction = ease });
+                reflImg.BeginAnimation(OpacityProperty, new DoubleAnimation(Config.ReflectionOpacity, durOut));
+                HideTooltip();
+            };
+
+            if (isScrollableApp)
+            {
+                slot.PreviewMouseLeftButtonDown += (s, e) => { _dragStartPoint = e.GetPosition(this); _draggingAppName = item.Name; _wasDragged = false; };
+                slot.PreviewMouseMove += (s, e) =>
+                {
+                    if (e.LeftButton == MouseButtonState.Pressed && _draggingAppName == item.Name && !Config.AllowFreeDrag)
+                    {
+                        var cur = e.GetPosition(this);
+                        if (Math.Abs(cur.X - _dragStartPoint.X) > 10 || Math.Abs(cur.Y - _dragStartPoint.Y) > 10)
+                        {
+                            _wasDragged = true;
+                            ShowTooltip("拖到目标图标上松手换位: " + item.Name);
+                            DragDrop.DoDragDrop(slot, new DataObject("DewDockApp", item.Name), DragDropEffects.Move);
+                            _draggingAppName = null; HideTooltip();
+                        }
+                    }
+                };
+                slot.DragEnter += (s, e) => { if (e.Data.GetDataPresent("DewDockApp")) { iconShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-10.0, durIn)); e.Effects = DragDropEffects.Move; e.Handled = true; } };
+                slot.DragLeave += (s, e) => iconShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, durOut));
+                slot.Drop += (s, e) =>
+                {
+                    iconShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, durOut));
+                    if (e.Data.GetDataPresent("DewDockApp")) { string src = e.Data.GetData("DewDockApp") as string; if (!string.IsNullOrEmpty(src)) ReorderApp(src, item.Name); e.Handled = true; }
+                };
+                slot.MouseRightButtonUp += (s, e) => { ShowAppleAppPopover(item, e.GetPosition(this)); e.Handled = true; };
+            }
+
+            slot.MouseLeftButtonUp += (s, e) =>
+            {
+                if (_wasDragged) { _wasDragged = false; return; }
+                _draggingAppName = null;
+                iconShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-2.0, -6.0, TimeSpan.FromMilliseconds(120)));
+                LaunchItem(item);
+                e.Handled = true;
+            };
+            return slot;
+        }
+
+        private void ShowAppleAppPopover(DockItemData item, Point clickPt)
+        {
+            var pop = new Window { WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ShowInTaskbar = false, ResizeMode = ResizeMode.NoResize, Topmost = true, SizeToContent = SizeToContent.WidthAndHeight };
+            bool closed = false; Action closePop = () => { if (!closed) { closed = true; try { pop.Close(); } catch { } } };
+
+            var card = new Border { Width = 240, CornerRadius = new CornerRadius(15), Background = AppleTheme.PanelBg, BorderBrush = AppleTheme.BorderRim, BorderThickness = new Thickness(1), Margin = new Thickness(12), Padding = new Thickness(6), Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Opacity = 0.55, Color = Colors.Black } };
+            var sp = new StackPanel();
+            var hdr = new Grid { Margin = new Thickness(8, 4, 6, 6) };
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            hdr.Children.Add(new TextBlock { Text = item.Name, FontFamily = AppleTheme.FontCN, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            var xBtn = new TextBlock { Text = "✕", FontSize = 11, Foreground = AppleTheme.TextSecondary, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            xBtn.MouseLeftButtonUp += (s, e) => closePop();
+            Grid.SetColumn(xBtn, 1); hdr.Children.Add(xBtn);
+            sp.Children.Add(hdr);
+            sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 0, 6, 4) });
+            sp.Children.Add(AppleTheme.MakeActionRow("⤒", "置顶到第 1 位", "", () => { closePop(); MoveAppToTop(item.Name); }));
+            sp.Children.Add(AppleTheme.MakeActionRow("←", "向左移一位", "", () => { closePop(); MoveVisibleAppBy(item.Name, -1); }));
+            sp.Children.Add(AppleTheme.MakeActionRow("→", "向右移一位", "", () => { closePop(); MoveVisibleAppBy(item.Name, +1); }));
+            sp.Children.Add(AppleTheme.MakeActionRow("★", "打开排序管理器...", "", () => { closePop(); OpenOrderManager(); }, accent: true));
+            sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
+            sp.Children.Add(AppleTheme.MakeActionRow("👁", "仅隐藏此图标", "", () => { closePop(); _hiddenApps.Add(item.Name); SaveLists(); PopulateItems(true); }));
+            if (!string.IsNullOrEmpty(item.FullPath))
+                sp.Children.Add(AppleTheme.MakeActionRow("📂", "打开文件位置", "", () => { closePop(); try { Process.Start("explorer.exe", "/select,\"" + item.FullPath + "\""); } catch { } }));
+
+            card.Child = sp; pop.Content = card;
+            pop.Deactivated += (s, e) => closePop();
+            pop.KeyDown += (s, e) => { if (e.Key == Key.Escape) closePop(); };
+            pop.Show();
+            pop.Left = Math.Max(16, Math.Min(SystemParameters.PrimaryScreenWidth - pop.ActualWidth - 16, Left + clickPt.X - 120));
+            pop.Top = Math.Max(24, Top - pop.ActualHeight + 20);
+            pop.Activate();
+        }
+
+        public void OpenOrderManager()
+        {
+            var dlg = new OrderManagerWindow(_allDiscoveredApps, _hiddenApps, _newApps, Config.VisibleCount, (newOrder, newHidden) =>
+            {
+                _customOrder = newOrder; _hiddenApps = newHidden; _newApps.Clear();
+                SaveLists(); PopulateItems(false);
+            });
+            dlg.Show(); dlg.Activate();
+        }
+
+        private void ShowTooltip(string text) { _tooltipText.Text = text; _tooltipBorder.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(120))); }
+        private void HideTooltip() { _tooltipBorder.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(150))); }
+        private void OnDockMouseWheel(object sender, MouseWheelEventArgs e) { ScrollTargetBy((e.Delta > 0 ? -1 : 1) * ItemSlotWidth * 2.4); e.Handled = true; }
+
+        private void ScrollTargetBy(double delta)
+        {
+            double max = _scroller.ScrollableWidth;
+            if (max <= 0) return;
+            _targetOffset = Math.Max(0, Math.Min(max, _targetOffset + delta));
+            if (!_animatingScroll) { _animatingScroll = true; _currentOffset = _scroller.HorizontalOffset; CompositionTarget.Rendering += OnSmoothScrollFrame; }
+        }
+
+        private void OnSmoothScrollFrame(object sender, EventArgs e)
+        {
+            double diff = _targetOffset - _currentOffset;
+            if (Math.Abs(diff) < 0.6)
+            {
+                _currentOffset = _targetOffset; _scroller.ScrollToHorizontalOffset(_currentOffset);
+                CompositionTarget.Rendering -= OnSmoothScrollFrame; _animatingScroll = false; UpdateScrollIndicators(); return;
+            }
+            _currentOffset += diff * 0.24; _scroller.ScrollToHorizontalOffset(_currentOffset); UpdateScrollIndicators();
+        }
+
+        private void UpdateScrollIndicators()
+        {
+            double max = _scroller.ScrollableWidth;
+            if (max <= 1) { _scrollTrack.Visibility = Visibility.Collapsed; _btnLeft.Visibility = Visibility.Collapsed; _btnRight.Visibility = Visibility.Collapsed; return; }
+            _scrollTrack.Visibility = Visibility.Visible; _btnLeft.Visibility = Visibility.Visible; _btnRight.Visibility = Visibility.Visible;
+            double ratio = _scroller.ViewportWidth / Math.Max(1, _scroller.ExtentWidth);
+            double thumbW = Math.Max(22, _scrollTrack.Width * ratio);
+            _scrollThumb.Width = thumbW;
+            _scrollThumb.Margin = new Thickness((_scrollTrack.Width - thumbW) * (_scroller.HorizontalOffset / max), 0, 0, 0);
+        }
+
+        private void PositionWindow()
+        {
+            UpdateLayout();
+            double totalH = 36 + (Config.IconSize + Math.Round(Config.IconSize * 0.56) + 24) + 16;
+            double totalW = _scroller.Width + (4 * ItemSlotWidth) + 110;
+            double sw = SystemParameters.PrimaryScreenWidth, sh = SystemParameters.PrimaryScreenHeight;
+            Width = Math.Min(sw - 40, totalW); Height = totalH;
+            Left = Math.Max(12, Math.Min(sw - Width - 12, (sw - Width) / 2.0 + Config.HorizontalOffset));
+            Top = Math.Max(36, Math.Min(sh - Height - 8, sh - Height - Config.BottomOffset));
+        }
+
+        private void LaunchItem(DockItemData item)
+        {
+            try
+            {
+                if (item.SpecialAction == "SETTINGS") { ToggleControlCenter(); return; }
+                if (item.SpecialAction == "EXPLORER") { Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true }); return; }
+                if (item.SpecialAction == "TASKMGR") { Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true }); return; }
+                if (item.SpecialAction == "CUSTOM_DIR") { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + _customAppsDir + "\"") { UseShellExecute = true }); return; }
+                if (!string.IsNullOrEmpty(item.FullPath)) Process.Start(new ProcessStartInfo(item.FullPath) { UseShellExecute = true });
+            }
+            catch (Exception ex) { MessageBox.Show("启动失败: " + ex.Message, "DewDock"); }
+        }
+
+        public void RenderHeroPreview(string wallpaperPath, string outPngPath)
+        {
+            // Render Dock + Built-in Bold Clock + Apple Control Center together over a clean wallpaper for README!
+            var fe = (FrameworkElement)Content;
+            int dw = (int)Math.Ceiling(Width), dh = (int)Math.Ceiling(Height);
+            Content = null;
+            var host = new Grid { Width = dw, Height = dh, Background = Brushes.Transparent };
+            host.Children.Add(fe);
+            host.Measure(new Size(dw, dh)); host.Arrange(new Rect(0, 0, dw, dh)); host.UpdateLayout();
+            UpdateScrollIndicators(); host.UpdateLayout();
+            var dockBmp = new RenderTargetBitmap(dw, dh, 96, 96, PixelFormats.Pbgra32);
+            dockBmp.Render(host);
+
+            var clk = new ClockWindow(Config, null, previewOnly: true);
+            var clkFe = (FrameworkElement)clk.Content; clk.Content = null;
+            int cw = (int)Math.Ceiling(clk.Width), ch = (int)Math.Ceiling(clk.Height);
+            var clkHost = new Grid { Width = cw, Height = ch, Background = Brushes.Transparent };
+            clkHost.Children.Add(clkFe);
+            clkHost.Measure(new Size(cw, ch)); clkHost.Arrange(new Rect(0, 0, cw, ch)); clkHost.UpdateLayout();
+            var clkBmp = new RenderTargetBitmap(cw, ch, 96, 96, PixelFormats.Pbgra32);
+            clkBmp.Render(clkHost);
+
+            var wall = new BitmapImage();
+            wall.BeginInit(); wall.UriSource = new Uri(wallpaperPath); wall.DecodePixelWidth = 1920; wall.CacheOption = BitmapCacheOption.OnLoad; wall.EndInit();
+
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawImage(wall, new Rect(0, 0, 1920, 1080));
+                double scale = 1920.0 / Math.Max(1280.0, SystemParameters.PrimaryScreenWidth);
+                // Draw built-in Bold Clock centered in upper sky
+                double pcw = cw * scale, pch = ch * scale;
+                dc.DrawImage(clkBmp, new Rect((1920.0 - pcw) / 2.0, 1080.0 * Config.ClockTopPercent, pcw, pch));
+                // Draw Raised Reflection Dock centered in lower meadow
+                double pdw = dw * scale, pdh = dh * scale;
+                dc.DrawImage(dockBmp, new Rect((1920.0 - pdw) / 2.0, 1080.0 - pdh - Config.BottomOffset * scale, pdw, pdh));
+            }
+            var finalBmp = new RenderTargetBitmap(1920, 1080, 96, 96, PixelFormats.Pbgra32);
+            finalBmp.Render(dv);
+            var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(finalBmp));
+            using (var fs = File.Create(outPngPath)) enc.Save(fs);
+        }
+    }
+}
