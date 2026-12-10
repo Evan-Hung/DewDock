@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Windows;
+using DewDock.Core;
 using DewDock.UI;
 
 namespace DewDock
@@ -38,7 +39,12 @@ namespace DewDock
             bool createdNew;
             using (var mutex = new Mutex(true, "DewDock_OpenSource_SingleInstance_Mutex", out createdNew))
             {
-                if (!createdNew) return;
+                if (!createdNew)
+                {
+                    uint wakeMsg = NativeWin32.RegisterWindowMessage("DewDock_WakeAndShow");
+                    if (wakeMsg != 0) NativeWin32.PostMessage(new IntPtr(0xFFFF), wakeMsg, IntPtr.Zero, IntPtr.Zero);
+                    return;
+                }
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 var win = new DockWindow(appRoot);
                 win.Show();

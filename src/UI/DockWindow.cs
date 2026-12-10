@@ -73,6 +73,7 @@ namespace DewDock.UI
         private const int HK_TOGGLE_MODE = 9101; // Alt+Shift+D
         private const int HK_TOGGLE_DOCK = 9102; // Alt+Shift+H
         private const int HK_OPEN_PANEL  = 9103; // Alt+Shift+S
+        private readonly uint _wakeMsg = NativeWin32.RegisterWindowMessage("DewDock_WakeAndShow");
 
         public DockWindow(string appRootDir, bool previewOnly = false)
         {
@@ -264,6 +265,20 @@ namespace DewDock.UI
                 if (id == HK_TOGGLE_MODE) ToggleMinimalVsOriginalMode();
                 else if (id == HK_TOGGLE_DOCK) ToggleDockVisibilityOnly();
                 else if (id == HK_OPEN_PANEL) ToggleControlCenter();
+                handled = true;
+            }
+            else if (_wakeMsg != 0 && (uint)msg == _wakeMsg)
+            {
+                _inOriginalMode = false;
+                _userHiddenDockOnly = false;
+                if (Config.AutoHideTaskbar) NativeWin32.SetTaskbarAutoHide(true);
+                if (Config.HideDesktopIcons) NativeWin32.SetDesktopIconsHidden(true);
+                Visibility = Visibility.Visible;
+                if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                PositionWindow();
+                PinBottom();
+                if (_clockWindow != null && Config.ShowClock) { _clockWindow.ApplySettings(); _clockWindow.Show(); }
+                ToggleControlCenter();
                 handled = true;
             }
             else if (msg == NativeWin32.WM_WINDOWPOSCHANGING)
