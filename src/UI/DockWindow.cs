@@ -52,10 +52,13 @@ namespace DewDock.UI
         private StackPanel _scrollPanel;
         private StackPanel _leftPanel;
         private StackPanel _rightPanel;
+        private Canvas _tooltipCanvas;
         private Border _tooltipBorder;
         private TextBlock _tooltipText;
+        private Border _scrollHitArea;
         private Border _scrollTrack;
         private Border _scrollThumb;
+        private bool _draggingScrollBar = false;
         private Button _btnLeft;
         private Button _btnRight;
         private Border _outerShell;
@@ -405,21 +408,22 @@ namespace DewDock.UI
             var root = new Grid { Background = Brushes.Transparent };
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(14) });
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(20) });
 
             _tooltipText = new TextBlock { Foreground = Brushes.White, FontFamily = AppleTheme.FontCN, FontSize = 12.5, FontWeight = FontWeights.Medium, TextAlignment = TextAlignment.Center };
             _tooltipBorder = new Border
             {
                 Child = _tooltipText,
-                Background = new SolidColorBrush(Color.FromArgb(205, 22, 26, 34)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(75, 255, 255, 255)),
+                Background = new SolidColorBrush(Color.FromArgb(215, 22, 26, 34)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(85, 255, 255, 255)),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(11), Padding = new Thickness(12, 4, 12, 4),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 4),
                 Opacity = 0, IsHitTestVisible = false,
                 Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 2, Opacity = 0.45, Color = Colors.Black }
             };
-            Grid.SetRow(_tooltipBorder, 0);
-            root.Children.Add(_tooltipBorder);
+            _tooltipCanvas = new Canvas { Height = 36, ClipToBounds = false, IsHitTestVisible = false };
+            _tooltipCanvas.Children.Add(_tooltipBorder);
+            Grid.SetRow(_tooltipCanvas, 0);
+            root.Children.Add(_tooltipCanvas);
 
             _outerShell = new Border { CornerRadius = new CornerRadius(22), Padding = new Thickness(10, 8, 10, 2), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, AllowDrop = true };
             ApplyBackdropStyle();
@@ -475,15 +479,79 @@ namespace DewDock.UI
 
             _scrollTrack = new Border
             {
-                Width = 120, Height = 4, CornerRadius = new CornerRadius(2),
-                Background = new SolidColorBrush(Color.FromArgb(65, 255, 255, 255)),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 2, 0, 0), IsHitTestVisible = false
+                Width = 148, Height = 5, CornerRadius = new CornerRadius(2.5),
+                Background = new SolidColorBrush(Color.FromArgb(78, 255, 255, 255)),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
             };
-            _scrollThumb = new Border { Width = 40, Height = 4, CornerRadius = new CornerRadius(2), Background = new SolidColorBrush(Color.FromArgb(215, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Left };
+            _scrollThumb = new Border
+            {
+                Width = 44, Height = 5, CornerRadius = new CornerRadius(2.5),
+                Background = new SolidColorBrush(Color.FromArgb(225, 255, 255, 255)),
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
             _scrollTrack.Child = _scrollThumb;
-            Grid.SetRow(_scrollTrack, 2);
-            root.Children.Add(_scrollTrack);
+
+            _scrollHitArea = new Border
+            {
+                Width = 168, Height = 20,
+                Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                Child = _scrollTrack
+            };
+            Action<bool> setBarExpanded = (expanded) =>
+            {
+                double h = expanded ? 7.5 : 5.0;
+                var cr = new CornerRadius(h / 2.0);
+                _scrollTrack.CornerRadius = cr;
+                _scrollThumb.CornerRadius = cr;
+                _scrollTrack.BeginAnimation(HeightProperty, new DoubleAnimation(h, TimeSpan.FromMilliseconds(110)));
+                _scrollThumb.BeginAnimation(HeightProperty, new DoubleAnimation(h, TimeSpan.FromMilliseconds(110)));
+                _scrollTrack.Background = new SolidColorBrush(expanded ? Color.FromArgb(120, 255, 255, 255) : Color.FromArgb(78, 255, 255, 255));
+                _scrollThumb.Background = new SolidColorBrush(expanded ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(225, 255, 255, 255));
+            };
+            _scrollHitArea.MouseEnter += (s, e) => setBarExpanded(true);
+            _scrollHitArea.MouseLeave += (s, e) => { if (!_draggingScrollBar) setBarExpanded(false); };
+            _scrollHitArea.PreviewMouseWheel += OnDockMouseWheel;
+            _scrollHitArea.MouseLeftButtonDown += (s, e) =>
+            {
+                _draggingScrollBar = true;
+                _animatingScroll = false;
+                CompositionTarget.Rendering -= OnSmoothScrollFrame;
+                HideTooltip();
+                setBarExpanded(true);
+                _scrollHitArea.CaptureMouse();
+                ScrubScrollBarTo(e.GetPosition(_scrollTrack).X);
+                e.Handled = true;
+            };
+            _scrollHitArea.MouseMove += (s, e) =>
+            {
+                if (_draggingScrollBar && e.LeftButton == MouseButtonState.Pressed)
+                {
+                    ScrubScrollBarTo(e.GetPosition(_scrollTrack).X);
+                    e.Handled = true;
+                }
+            };
+            _scrollHitArea.MouseLeftButtonUp += (s, e) =>
+            {
+                if (_draggingScrollBar)
+                {
+                    _draggingScrollBar = false;
+                    _scrollHitArea.ReleaseMouseCapture();
+                    if (!_scrollHitArea.IsMouseOver) setBarExpanded(false);
+                    e.Handled = true;
+                }
+            };
+            _scrollHitArea.LostMouseCapture += (s, e) =>
+            {
+                if (_draggingScrollBar)
+                {
+                    _draggingScrollBar = false;
+                    if (!_scrollHitArea.IsMouseOver) setBarExpanded(false);
+                }
+            };
+            Grid.SetRow(_scrollHitArea, 2);
+            root.Children.Add(_scrollHitArea);
 
             Content = root;
         }
@@ -747,7 +815,7 @@ namespace DewDock.UI
                 iconShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-6.0, durIn) { EasingFunction = ease });
                 reflShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(4.0, durIn) { EasingFunction = ease });
                 reflImg.BeginAnimation(OpacityProperty, new DoubleAnimation(Config.ReflectionOpacity * 0.55, durIn));
-                ShowTooltip(item.Name);
+                ShowTooltip(item.Name, slot);
             };
             slot.MouseLeave += (s, e) =>
             {
@@ -770,7 +838,7 @@ namespace DewDock.UI
                         if (Math.Abs(cur.X - _dragStartPoint.X) > 10 || Math.Abs(cur.Y - _dragStartPoint.Y) > 10)
                         {
                             _wasDragged = true;
-                            ShowTooltip("拖到目标图标上松手换位: " + item.Name);
+                            ShowTooltip("拖到目标图标上松手换位: " + item.Name, slot);
                             DragDrop.DoDragDrop(slot, new DataObject("DewDockApp", item.Name), DragDropEffects.Move);
                             _draggingAppName = null; HideTooltip();
                         }
@@ -791,7 +859,8 @@ namespace DewDock.UI
                 if (_wasDragged) { _wasDragged = false; return; }
                 _draggingAppName = null;
                 iconShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-2.0, -6.0, TimeSpan.FromMilliseconds(120)));
-                LaunchItem(item);
+                bool asAdmin = (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == (ModifierKeys.Control | ModifierKeys.Shift);
+                LaunchItem(item, asAdmin);
                 e.Handled = true;
             };
             return slot;
@@ -799,10 +868,11 @@ namespace DewDock.UI
 
         private void ShowAppleAppPopover(DockItemData item, Point clickPt)
         {
+            HideTooltip();
             var pop = new Window { WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ShowInTaskbar = false, ResizeMode = ResizeMode.NoResize, Topmost = true, SizeToContent = SizeToContent.WidthAndHeight };
             bool closed = false; Action closePop = () => { if (!closed) { closed = true; try { pop.Close(); } catch { } } };
 
-            var card = new Border { Width = 240, CornerRadius = new CornerRadius(15), Background = AppleTheme.PanelBg, BorderBrush = AppleTheme.BorderRim, BorderThickness = new Thickness(1), Margin = new Thickness(12), Padding = new Thickness(6), Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Opacity = 0.55, Color = Colors.Black } };
+            var card = new Border { Width = 264, CornerRadius = new CornerRadius(15), Background = AppleTheme.PanelBg, BorderBrush = AppleTheme.BorderRim, BorderThickness = new Thickness(1), Margin = new Thickness(12), Padding = new Thickness(6), Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Opacity = 0.55, Color = Colors.Black } };
             var sp = new StackPanel();
             var hdr = new Grid { Margin = new Thickness(8, 4, 6, 6) };
             hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -813,10 +883,13 @@ namespace DewDock.UI
             Grid.SetColumn(xBtn, 1); hdr.Children.Add(xBtn);
             sp.Children.Add(hdr);
             sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 0, 6, 4) });
+            sp.Children.Add(AppleTheme.MakeActionRow("▶", "打开应用", "", () => { closePop(); LaunchItem(item, false); }));
+            sp.Children.Add(AppleTheme.MakeActionRow("🛡", "以管理员身份运行", "Ctrl+Shift", () => { closePop(); LaunchItem(item, true); }, accent: true));
+            sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
             sp.Children.Add(AppleTheme.MakeActionRow("⤒", "置顶到第 1 位", "", () => { closePop(); MoveAppToTop(item.Name); }));
             sp.Children.Add(AppleTheme.MakeActionRow("←", "向左移一位", "", () => { closePop(); MoveVisibleAppBy(item.Name, -1); }));
             sp.Children.Add(AppleTheme.MakeActionRow("→", "向右移一位", "", () => { closePop(); MoveVisibleAppBy(item.Name, +1); }));
-            sp.Children.Add(AppleTheme.MakeActionRow("★", "打开排序管理器...", "", () => { closePop(); OpenOrderManager(); }, accent: true));
+            sp.Children.Add(AppleTheme.MakeActionRow("★", "打开排序管理器...", "", () => { closePop(); OpenOrderManager(); }));
             sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
             sp.Children.Add(AppleTheme.MakeActionRow("👁", "仅隐藏此图标", "", () => { closePop(); _hiddenApps.Add(item.Name); SaveLists(); PopulateItems(true); }));
             if (!string.IsNullOrEmpty(item.FullPath))
@@ -826,8 +899,8 @@ namespace DewDock.UI
             pop.Deactivated += (s, e) => closePop();
             pop.KeyDown += (s, e) => { if (e.Key == Key.Escape) closePop(); };
             pop.Show();
-            pop.Left = Math.Max(16, Math.Min(SystemParameters.PrimaryScreenWidth - pop.ActualWidth - 16, Left + clickPt.X - 120));
-            pop.Top = Math.Max(24, Top - pop.ActualHeight + 20);
+            pop.Left = Math.Max(16, Math.Min(SystemParameters.PrimaryScreenWidth - pop.ActualWidth - 16, Left + clickPt.X - pop.ActualWidth / 2.0));
+            pop.Top = Math.Max(24, Top - pop.ActualHeight + 24);
             pop.Activate();
         }
 
@@ -841,9 +914,66 @@ namespace DewDock.UI
             dlg.Show(); dlg.Activate();
         }
 
-        private void ShowTooltip(string text) { _tooltipText.Text = text; _tooltipBorder.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(120))); }
+        private void ShowTooltip(string text, FrameworkElement anchor = null)
+        {
+            _tooltipText.Text = text;
+            _tooltipBorder.Measure(new Size(double.PositiveInfinity, 36));
+            double tipW = _tooltipBorder.DesiredSize.Width;
+            double tipH = _tooltipBorder.DesiredSize.Height;
+            double canvasW = (_tooltipCanvas.ActualWidth > 10) ? _tooltipCanvas.ActualWidth : Width;
+            double targetLeft = (canvasW - tipW) / 2.0;
+
+            if (anchor != null && anchor.ActualWidth > 0 && _tooltipCanvas.IsLoaded)
+            {
+                try
+                {
+                    Point center = anchor.TranslatePoint(new Point(anchor.ActualWidth / 2.0, 0), _tooltipCanvas);
+                    targetLeft = center.X - tipW / 2.0;
+                }
+                catch { }
+            }
+            targetLeft = Math.Max(4, Math.Min(Math.Max(4, canvasW - tipW - 4), targetLeft));
+            Canvas.SetTop(_tooltipBorder, Math.Max(0, 34 - tipH));
+
+            double curLeft = Canvas.GetLeft(_tooltipBorder);
+            if (double.IsNaN(curLeft) || _tooltipBorder.Opacity < 0.08)
+            {
+                _tooltipBorder.BeginAnimation(Canvas.LeftProperty, null);
+                Canvas.SetLeft(_tooltipBorder, targetLeft);
+            }
+            else
+            {
+                _tooltipBorder.BeginAnimation(Canvas.LeftProperty,
+                    new DoubleAnimation(curLeft, targetLeft, TimeSpan.FromMilliseconds(110))
+                    {
+                        EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                    });
+            }
+            _tooltipBorder.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(120)));
+        }
+
         private void HideTooltip() { _tooltipBorder.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(150))); }
-        private void OnDockMouseWheel(object sender, MouseWheelEventArgs e) { ScrollTargetBy((e.Delta > 0 ? -1 : 1) * ItemSlotWidth * 2.4); e.Handled = true; }
+
+        private void OnDockMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            HideTooltip();
+            ScrollTargetBy((e.Delta > 0 ? -1 : 1) * ItemSlotWidth * 2.4);
+            e.Handled = true;
+        }
+
+        private void ScrubScrollBarTo(double localX)
+        {
+            double max = _scroller.ScrollableWidth;
+            if (max <= 0) return;
+            double thumbW = Math.Max(22, _scrollThumb.Width);
+            double usable = Math.Max(1.0, _scrollTrack.Width - thumbW);
+            double frac = Math.Max(0.0, Math.Min(1.0, (localX - thumbW / 2.0) / usable));
+            double offset = max * frac;
+            _currentOffset = offset;
+            _targetOffset = offset;
+            _scroller.ScrollToHorizontalOffset(offset);
+            UpdateScrollIndicators();
+        }
 
         private void ScrollTargetBy(double delta)
         {
@@ -867,10 +997,10 @@ namespace DewDock.UI
         private void UpdateScrollIndicators()
         {
             double max = _scroller.ScrollableWidth;
-            if (max <= 1) { _scrollTrack.Visibility = Visibility.Collapsed; _btnLeft.Visibility = Visibility.Collapsed; _btnRight.Visibility = Visibility.Collapsed; return; }
-            _scrollTrack.Visibility = Visibility.Visible; _btnLeft.Visibility = Visibility.Visible; _btnRight.Visibility = Visibility.Visible;
+            if (max <= 1) { _scrollHitArea.Visibility = Visibility.Collapsed; _btnLeft.Visibility = Visibility.Collapsed; _btnRight.Visibility = Visibility.Collapsed; return; }
+            _scrollHitArea.Visibility = Visibility.Visible; _btnLeft.Visibility = Visibility.Visible; _btnRight.Visibility = Visibility.Visible;
             double ratio = _scroller.ViewportWidth / Math.Max(1, _scroller.ExtentWidth);
-            double thumbW = Math.Max(22, _scrollTrack.Width * ratio);
+            double thumbW = Math.Max(26, _scrollTrack.Width * ratio);
             _scrollThumb.Width = thumbW;
             _scrollThumb.Margin = new Thickness((_scrollTrack.Width - thumbW) * (_scroller.HorizontalOffset / max), 0, 0, 0);
         }
@@ -878,7 +1008,7 @@ namespace DewDock.UI
         private void PositionWindow()
         {
             UpdateLayout();
-            double totalH = 36 + (Config.IconSize + Math.Round(Config.IconSize * 0.56) + 24) + 16;
+            double totalH = 36 + (Config.IconSize + Math.Round(Config.IconSize * 0.56) + 24) + 22;
             double totalW = _scroller.Width + (4 * ItemSlotWidth) + 110;
             double sw = SystemParameters.PrimaryScreenWidth, sh = SystemParameters.PrimaryScreenHeight;
             Width = Math.Min(sw - 40, totalW); Height = totalH;
@@ -886,13 +1016,13 @@ namespace DewDock.UI
             Top = Math.Max(36, Math.Min(sh - Height - 8, sh - Height - Config.BottomOffset));
         }
 
-        private void LaunchItem(DockItemData item)
+        private void LaunchItem(DockItemData item, bool asAdmin = false)
         {
             try
             {
                 if (item.SpecialAction == "SETTINGS") { ToggleControlCenter(); return; }
                 if (item.SpecialAction == "EXPLORER") { Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true }); return; }
-                if (item.SpecialAction == "TASKMGR") { Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true }); return; }
+                if (item.SpecialAction == "TASKMGR") { Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true, Verb = asAdmin ? "runas" : "" }); return; }
                 if (item.SpecialAction == "CUSTOM_DIR") { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + _customAppsDir + "\"") { UseShellExecute = true }); return; }
                 if (!string.IsNullOrEmpty(item.FullPath))
                 {
@@ -905,8 +1035,47 @@ namespace DewDock.UI
                         if (refreshed != null && File.Exists(refreshed.FullPath))
                             targetPath = refreshed.FullPath;
                     }
-                    Process.Start(new ProcessStartInfo(targetPath) { UseShellExecute = true });
+
+                    if (asAdmin)
+                    {
+                        string runFile = targetPath;
+                        string runArgs = "";
+                        string runWorkDir = Path.GetDirectoryName(targetPath) ?? "";
+                        if (string.Equals(Path.GetExtension(targetPath), ".lnk", StringComparison.OrdinalIgnoreCase))
+                        {
+                            try
+                            {
+                                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                                dynamic sc = shell.CreateShortcut(targetPath);
+                                string resolved = sc.TargetPath as string;
+                                if (!string.IsNullOrEmpty(resolved) && File.Exists(resolved))
+                                {
+                                    runFile = resolved;
+                                    runArgs = (sc.Arguments as string) ?? "";
+                                    string wd = sc.WorkingDirectory as string;
+                                    runWorkDir = (!string.IsNullOrEmpty(wd) && Directory.Exists(wd)) ? wd : (Path.GetDirectoryName(resolved) ?? "");
+                                }
+                            }
+                            catch { }
+                        }
+                        var psi = new ProcessStartInfo(runFile, runArgs)
+                        {
+                            WorkingDirectory = runWorkDir,
+                            UseShellExecute = true,
+                            Verb = "runas"
+                        };
+                        Process.Start(psi);
+                    }
+                    else
+                    {
+                        Process.Start(new ProcessStartInfo(targetPath) { UseShellExecute = true });
+                    }
                 }
+            }
+            catch (System.ComponentModel.Win32Exception wex)
+            {
+                if (wex.NativeErrorCode == 1223) return; // User cancelled UAC prompt
+                MessageBox.Show("启动失败: " + wex.Message, "DewDock");
             }
             catch (Exception ex) { MessageBox.Show("启动失败: " + ex.Message, "DewDock"); }
         }
