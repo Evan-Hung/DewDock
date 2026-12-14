@@ -185,6 +185,7 @@ namespace DewDock.UI
             int newCnt = _dock.NewAppCount;
             string orderTitle = (newCnt > 0) ? ("自定义图标顺序（" + newCnt + " 个新软件待排）...") : "自定义图标顺序与隐藏（支持拖拽）...";
             c3.Children.Add(AppleTheme.MakeActionRow("★", orderTitle, "", () => { SafeClose(); _dock.OpenOrderManager(); }, accent: true));
+            c3.Children.Add(AppleTheme.MakeActionRow("↻", "刷新桌面图标与路径（兼容 OneDrive）", "", () => { SafeClose(); _dock.RefreshDesktopApps(); }));
             c3.Children.Add(AppleTheme.MakeActionRow("⌖", "Dock 水平居中复位", "", () => _dock.ResetHorizontalCenter()));
             c3.Children.Add(AppleTheme.MakeActionRow("⊞", "切换显示 / 隐藏桌面原有图标", "", () => { SafeClose(); _dock.ToggleDesktopIcons(); }));
             c3.Children.Add(AppleTheme.MakeActionRow("👁", "暂时隐藏 Dock（随时快捷键召回）", "Alt+Shift+H", () => { SafeClose(); _dock.ToggleDockVisibilityOnly(); }));

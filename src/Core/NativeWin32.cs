@@ -180,6 +180,27 @@ namespace DewDock.Core
             catch { }
         }
 
+        public static string GetLiveDesktopPath()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", false))
+                {
+                    if (key != null)
+                    {
+                        string raw = key.GetValue("Desktop") as string;
+                        if (!string.IsNullOrWhiteSpace(raw))
+                        {
+                            string expanded = Environment.ExpandEnvironmentVariables(raw.Trim());
+                            if (Directory.Exists(expanded)) return expanded;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        }
+
         public static bool IsAutoStartEnabled()
         {
             string startup = Environment.GetFolderPath(Environment.SpecialFolder.Startup);

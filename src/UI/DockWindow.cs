@@ -39,6 +39,8 @@ namespace DewDock.UI
         private List<DockItemData> _visibleScrollApps = new List<DockItemData>();
         private readonly List<FileSystemWatcher> _watchers = new List<FileSystemWatcher>();
         private DispatcherTimer _watchDebounce;
+        private string _watchedDesktopDir = "";
+        private int _watchdogTicks = 0;
 
         public int NewAppCount { get { return _newApps.Count; } }
 
@@ -140,6 +142,13 @@ namespace DewDock.UI
                     if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
                     PinBottom();
                 }
+                _watchdogTicks++;
+                if (_watchdogTicks % 4 == 0)
+                {
+                    string liveDesk = NativeWin32.GetLiveDesktopPath();
+                    if (!string.Equals(liveDesk, _watchedDesktopDir, StringComparison.OrdinalIgnoreCase))
+                        RefreshDesktopApps();
+                }
             };
             watchdog.Start();
         }
@@ -165,6 +174,7 @@ namespace DewDock.UI
             m.Items.Add("一键切换：DewDock ⇄ 原始桌面 (Alt+Shift+D)", null, (s, e) => Dispatcher.Invoke(new Action(ToggleMinimalVsOriginalMode)));
             m.Items.Add(new Forms.ToolStripSeparator());
             m.Items.Add("自定义图标顺序...", null, (s, e) => Dispatcher.Invoke(new Action(OpenOrderManager)));
+            m.Items.Add("刷新桌面图标与路径", null, (s, e) => Dispatcher.Invoke(new Action(RefreshDesktopApps)));
             m.Items.Add("打开自定义软件目录 (custom_apps)", null, (s, e) => { try { Process.Start("explorer.exe", "\"" + _customAppsDir + "\""); } catch { } });
             m.Items.Add(new Forms.ToolStripSeparator());
             m.Items.Add("彻底退出 DewDock", null, (s, e) => Dispatcher.Invoke(new Action(ShutdownCompletely)));
@@ -193,22 +203,28 @@ namespace DewDock.UI
 
         private void SetupFileWatchers()
         {
-            _watchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
-            _watchDebounce.Tick += (s, e) => { _watchDebounce.Stop(); OnWatchedFoldersChanged(); };
+            if (_watchDebounce == null)
+            {
+                _watchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+                _watchDebounce.Tick += (s, e) => { _watchDebounce.Stop(); OnWatchedFoldersChanged(); };
+            }
+            foreach (var old in _watchers) { try { old.EnableRaisingEvents = false; old.Dispose(); } catch { } }
+            _watchers.Clear();
 
-            var dirs = new List<string> { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), _customAppsDir };
+            _watchedDesktopDir = NativeWin32.GetLiveDesktopPath();
+            var dirs = new List<string> { _watchedDesktopDir, _customAppsDir };
             if (Config.IncludePublicDesktop) dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
 
-            foreach (var d in dirs)
+            foreach (var d in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                if (!Directory.Exists(d)) continue;
+                if (string.IsNullOrEmpty(d) || !Directory.Exists(d)) continue;
                 try
                 {
                     var w = new FileSystemWatcher(d) { IncludeSubdirectories = false, NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite };
                     FileSystemEventHandler handler = (s, e) =>
                     {
                         string ext = Path.GetExtension(e.FullPath ?? "").ToLowerInvariant();
-                        if (ext == ".lnk" || ext == ".exe")
+                        if (ext == ".lnk" || ext == ".exe" || ext == ".url")
                             Dispatcher.BeginInvoke(new Action(() => { _watchDebounce.Stop(); _watchDebounce.Start(); }));
                     };
                     w.Created += handler; w.Deleted += handler;
@@ -218,6 +234,12 @@ namespace DewDock.UI
                 }
                 catch { }
             }
+        }
+
+        public void RefreshDesktopApps()
+        {
+            SetupFileWatchers();
+            PopulateItems(true);
         }
 
         private void OnWatchedFoldersChanged()
@@ -577,16 +599,16 @@ namespace DewDock.UI
         private List<DockItemData> DiscoverApps(HashSet<string> detectNewAgainst = null, List<string> outNewNames = null)
         {
             var dict = new Dictionary<string, DockItemData>(StringComparer.OrdinalIgnoreCase);
-            var dirs = new List<string> { _customAppsDir, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) };
+            var dirs = new List<string> { _customAppsDir, NativeWin32.GetLiveDesktopPath() };
             if (Config.IncludePublicDesktop) dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
 
-            foreach (var dir in dirs)
+            foreach (var dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                if (!Directory.Exists(dir)) continue;
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
                 foreach (var file in Directory.GetFiles(dir))
                 {
                     string ext = Path.GetExtension(file).ToLowerInvariant();
-                    if (ext != ".lnk" && ext != ".exe") continue;
+                    if (ext != ".lnk" && ext != ".exe" && ext != ".url") continue;
                     if (Config.ExcludeFolderShortcuts && ShellIconHelper.IsFolderShortcut(file)) continue;
                     string baseName = Path.GetFileNameWithoutExtension(file);
                     if (dict.ContainsKey(baseName)) continue;
@@ -872,7 +894,19 @@ namespace DewDock.UI
                 if (item.SpecialAction == "EXPLORER") { Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true }); return; }
                 if (item.SpecialAction == "TASKMGR") { Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true }); return; }
                 if (item.SpecialAction == "CUSTOM_DIR") { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + _customAppsDir + "\"") { UseShellExecute = true }); return; }
-                if (!string.IsNullOrEmpty(item.FullPath)) Process.Start(new ProcessStartInfo(item.FullPath) { UseShellExecute = true });
+                if (!string.IsNullOrEmpty(item.FullPath))
+                {
+                    string targetPath = item.FullPath;
+                    if (!File.Exists(targetPath))
+                    {
+                        // Desktop folder may have moved (e.g. OneDrive Known Folder Move): auto-rescan & self-heal!
+                        RefreshDesktopApps();
+                        var refreshed = _allDiscoveredApps.FirstOrDefault(a => string.Equals(a.Name, item.Name, StringComparison.OrdinalIgnoreCase));
+                        if (refreshed != null && File.Exists(refreshed.FullPath))
+                            targetPath = refreshed.FullPath;
+                    }
+                    Process.Start(new ProcessStartInfo(targetPath) { UseShellExecute = true });
+                }
             }
             catch (Exception ex) { MessageBox.Show("启动失败: " + ex.Message, "DewDock"); }
         }
