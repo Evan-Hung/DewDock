@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32;
 
 namespace DewDock.Core
@@ -79,8 +81,126 @@ namespace DewDock.Core
         [DllImport("user32.dll")]
         public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+        [DllImport("user32.dll")]
+        public static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
         [DllImport("shell32.dll")]
         public static extern uint SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
+
+        private const int SW_SHOWMAXIMIZED = 3;
+        private const int SW_SHOWMINNOACTIVE = 7;
+        private const int SW_RESTORE = 9;
+        private const uint GW_OWNER = 4;
+        private static readonly List<Tuple<IntPtr, bool>> _zenHiddenWindows = new List<Tuple<IntPtr, bool>>();
+
+        /// <summary>
+        /// Toggles Zen Clear-Screen mode: minimizes all open app windows (without closing anything!)
+        /// while keeping DewDock, Desktop Clock, and Fly Island visible; press again to restore all windows intact.
+        /// Returns true if windows were cleared, false if windows were restored.
+        /// </summary>
+        public static bool ToggleZenClearScreen(params IntPtr[] excludeHwnds)
+        {
+            var stillValid = new List<Tuple<IntPtr, bool>>();
+            bool anyStillIconic = false;
+            foreach (var pair in _zenHiddenWindows)
+            {
+                if (IsWindow(pair.Item1))
+                {
+                    stillValid.Add(pair);
+                    if (IsIconic(pair.Item1)) anyStillIconic = true;
+                }
+            }
+
+            if (stillValid.Count > 0 && anyStillIconic)
+            {
+                for (int i = stillValid.Count - 1; i >= 0; i--)
+                {
+                    IntPtr h = stillValid[i].Item1;
+                    bool wasMax = stillValid[i].Item2;
+                    if (IsIconic(h)) ShowWindowAsync(h, wasMax ? SW_SHOWMAXIMIZED : SW_RESTORE);
+                }
+                _zenHiddenWindows.Clear();
+                return false;
+            }
+
+            _zenHiddenWindows.Clear();
+            var excludeSet = new HashSet<IntPtr>(excludeHwnds ?? new IntPtr[0]);
+            uint myPid = (uint)Process.GetCurrentProcess().Id;
+
+            EnumWindows((h, l) =>
+            {
+                if (excludeSet.Contains(h)) return true;
+                if (!IsWindowVisible(h) || IsIconic(h)) return true;
+
+                uint pid;
+                GetWindowThreadProcessId(h, out pid);
+                if (pid == myPid) return true;
+
+                long ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
+                if ((ex & WS_EX_TOOLWINDOW) != 0) return true;
+                if (GetWindow(h, GW_OWNER) != IntPtr.Zero) return true;
+
+                int cloaked = 0;
+                try { DwmGetWindowAttribute(h, 14, out cloaked, 4); } catch { }
+                if (cloaked != 0) return true;
+
+                var clsSb = new StringBuilder(64);
+                GetClassName(h, clsSb, 64);
+                string cls = clsSb.ToString();
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                    cls == "Shell_SecondaryTrayWnd" || cls == "Windows.UI.Core.CoreWindow" ||
+                    cls == "NotifyIconOverflowWindow" || cls == "TopLevelWindowForOverflowXamlIsland")
+                    return true;
+
+                try
+                {
+                    using (var proc = Process.GetProcessById((int)pid))
+                    {
+                        string pn = (proc.ProcessName ?? "").ToLowerInvariant();
+                        if (pn.Contains("fly-island") || pn.Contains("flyisland") || pn.Contains("rainmeter"))
+                            return true;
+                    }
+                }
+                catch { }
+
+                var titleSb = new StringBuilder(128);
+                GetWindowText(h, titleSb, 128);
+                if (titleSb.Length == 0) return true;
+
+                _zenHiddenWindows.Add(Tuple.Create(h, IsZoomed(h)));
+                ShowWindowAsync(h, SW_SHOWMINNOACTIVE);
+                return true;
+            }, IntPtr.Zero);
+
+            return _zenHiddenWindows.Count > 0;
+        }
 
         public static void PinWindowToDesktopBottom(IntPtr hwnd)
         {

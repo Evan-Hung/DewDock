@@ -212,7 +212,9 @@ namespace DewDock.UI
             var c3 = new StackPanel();
             int newCnt = _dock.NewAppCount;
             string orderTitle = (newCnt > 0) ? ("自定义图标顺序（" + newCnt + " 个新软件待排）...") : "自定义图标顺序与隐藏（支持拖拽）...";
-            c3.Children.Add(AppleTheme.MakeActionRow("★", orderTitle, "", () => { SafeClose(); _dock.OpenOrderManager(); }, accent: true));
+            c3.Children.Add(AppleTheme.MakeActionRow("⊞", "打开应用启动台（三分类/拖拽分组）", "Alt+Shift+L", () => { SafeClose(); _dock.ToggleLaunchpad(); }, accent: true));
+            c3.Children.Add(AppleTheme.MakeActionRow("✦", "一键清屏 / 原地恢复所有窗口", "Alt+Shift+C", () => { SafeClose(); _dock.ToggleZenClearScreen(); }));
+            c3.Children.Add(AppleTheme.MakeActionRow("★", orderTitle, "", () => { SafeClose(); _dock.OpenOrderManager(); }));
             c3.Children.Add(AppleTheme.MakeActionRow("↻", "刷新桌面图标与路径（兼容 OneDrive）", "", () => { SafeClose(); _dock.RefreshDesktopApps(); }));
             c3.Children.Add(AppleTheme.MakeActionRow("⌖", "Dock 水平居中复位", "", () => _dock.ResetHorizontalCenter()));
             c3.Children.Add(AppleTheme.MakeActionRow("⊞", "切换显示 / 隐藏桌面原有图标", "", () => { SafeClose(); _dock.ToggleDesktopIcons(); }));
@@ -226,7 +228,7 @@ namespace DewDock.UI
 
             stack.Children.Add(new TextBlock
             {
-                Text = "快捷键：Alt+Shift+D 切回原桌面 · Alt+Shift+H 隐现 Dock · 完美兼容 Fly Island 灵动岛",
+                Text = "快捷键：Alt+Shift+C 清屏 · Alt+Shift+L 启动台 · Alt+Shift+D 切原桌面 · 兼容 Fly Island",
                 FontFamily = AppleTheme.FontCN, FontSize = 10, Foreground = AppleTheme.TextSecondary,
                 TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 6, 4, 0)
             });

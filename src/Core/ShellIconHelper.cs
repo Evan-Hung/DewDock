@@ -63,7 +63,7 @@ namespace DewDock.Core
                 dynamic sc = shell.CreateShortcut(lnkPath);
                 string iconLoc = (string)sc.IconLocation;
                 string target = (string)sc.TargetPath;
-                if (!string.IsNullOrEmpty(target) && File.Exists(target)) resolvedTarget = target;
+                if (!string.IsNullOrEmpty(target) && (File.Exists(target) || Directory.Exists(target))) resolvedTarget = target;
 
                 if (!string.IsNullOrEmpty(iconLoc))
                 {
@@ -91,8 +91,9 @@ namespace DewDock.Core
             BitmapSource directIco = TryLoadDirectIcoOrTarget(path, out resolvedTarget);
             if (directIco != null) return directIco;
 
-            // Prefer target executable when no explicit .ico so we avoid shortcut arrow overlays
-            string queryPath = (!string.IsNullOrEmpty(resolvedTarget) && resolvedTarget.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            // Prefer target executable or folder when no explicit .ico so we avoid shortcut arrow overlays
+            string queryPath = (!string.IsNullOrEmpty(resolvedTarget) &&
+                (resolvedTarget.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || Directory.Exists(resolvedTarget)))
                 ? resolvedTarget : path;
 
             BitmapSource img = QueryShellImage(queryPath, pixelSize);
@@ -160,6 +161,7 @@ namespace DewDock.Core
                 byte[] px = new byte[stride * h];
                 fmt.CopyPixels(px, stride, 0);
 
+                // Pass 1: standard full-canvas alpha bounds (handles unbordered tiny icons)
                 int minX = w, minY = h, maxX = -1, maxY = -1;
                 for (int y = 0; y < h; y++)
                 {
@@ -177,16 +179,65 @@ namespace DewDock.Core
                 }
                 if (maxX <= minX || maxY <= minY) return src;
                 int side = Math.Max(maxX - minX + 1, maxY - minY + 1);
-                if (side >= (int)(Math.Min(w, h) * 0.68)) return src;
+                if (side < (int)(Math.Min(w, h) * 0.68))
+                {
+                    return CropSquareAround(fmt, w, h, minX, minY, maxX, maxY);
+                }
 
-                int pad = Math.Max(2, (int)(side * 0.08));
-                int cropSize = Math.Min(Math.Min(w, h), side + pad * 2);
-                int cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-                int x1 = Math.Max(0, Math.Min(w - cropSize, cx - cropSize / 2));
-                int y1 = Math.Max(0, Math.Min(h - cropSize, cy - cropSize / 2));
-                return new CroppedBitmap(fmt, new Int32Rect(x1, y1, cropSize, cropSize));
+                // Pass 2: detect Windows 11 legacy "tiny 32px icon centered inside a faint 1px 256x256 border box"
+                // (e.g. CAJViewer, EndNote, LaTeXSnipper, midas Gen, Origin 2018)
+                int borderSkip = Math.Max(8, Math.Min(w, h) / 16);
+                int inMinX = w, inMinY = h, inMaxX = -1, inMaxY = -1;
+                int ringOpaque = 0, ringTotal = 0;
+                int ringOuter = borderSkip;
+                int ringInner = Math.Max(borderSkip + 12, Math.Min(w, h) / 4);
+
+                for (int y = borderSkip; y < h - borderSkip; y++)
+                {
+                    int row = y * stride;
+                    bool inYRing = (y < ringInner || y >= h - ringInner);
+                    for (int x = borderSkip; x < w - borderSkip; x++)
+                    {
+                        byte a = px[row + x * 4 + 3];
+                        bool inRing = inYRing || (x < ringInner || x >= w - ringInner);
+                        if (inRing)
+                        {
+                            ringTotal++;
+                            if (a > 24) ringOpaque++;
+                        }
+                        if (a > 28)
+                        {
+                            if (x < inMinX) inMinX = x;
+                            if (x > inMaxX) inMaxX = x;
+                            if (y < inMinY) inMinY = y;
+                            if (y > inMaxY) inMaxY = y;
+                        }
+                    }
+                }
+
+                if (inMaxX > inMinX && inMaxY > inMinY && ringTotal > 0)
+                {
+                    int inSide = Math.Max(inMaxX - inMinX + 1, inMaxY - inMinY + 1);
+                    double ringDensity = (double)ringOpaque / ringTotal;
+                    if (inSide < (int)(Math.Min(w, h) * 0.56) && ringDensity < 0.03)
+                    {
+                        return CropSquareAround(fmt, w, h, inMinX, inMinY, inMaxX, inMaxY);
+                    }
+                }
+                return src;
             }
             catch { return src; }
+        }
+
+        private static BitmapSource CropSquareAround(BitmapSource fmt, int w, int h, int minX, int minY, int maxX, int maxY)
+        {
+            int side = Math.Max(maxX - minX + 1, maxY - minY + 1);
+            int pad = Math.Max(2, (int)(side * 0.07));
+            int cropSize = Math.Min(Math.Min(w, h), side + pad * 2);
+            int cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+            int x1 = Math.Max(0, Math.Min(w - cropSize, cx - cropSize / 2));
+            int y1 = Math.Max(0, Math.Min(h - cropSize, cy - cropSize / 2));
+            return new CroppedBitmap(fmt, new Int32Rect(x1, y1, cropSize, cropSize));
         }
 
         public static BitmapSource CreateFallbackGlyphIcon(string label, System.Windows.Media.Color bg)
@@ -252,17 +303,39 @@ namespace DewDock.Core
 
         public static Icon CreateTrayIcon()
         {
+            // Prefer the embedded Titanium Pro win32 application icon directly from DewDock.exe!
+            try
+            {
+                string exePath = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
+                if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                {
+                    Icon assoc = Icon.ExtractAssociatedIcon(exePath);
+                    if (assoc != null) return assoc;
+                }
+            }
+            catch { }
+
+            // Clean vector fallback matching Option E (Titanium Pro 4-color Dock)
             using (var bmp = new Bitmap(32, 32))
             using (var g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                using (var br = new SolidBrush(System.Drawing.Color.FromArgb(255, 10, 132, 255)))
-                    g.FillEllipse(br, 2, 2, 28, 28);
-                using (var w = new SolidBrush(System.Drawing.Color.White))
+                using (var bg = new SolidBrush(System.Drawing.Color.FromArgb(255, 28, 33, 44)))
+                    g.FillRectangle(bg, 2, 2, 28, 28);
+                var cols = new[]
                 {
-                    g.FillRectangle(w, 8, 11, 16, 3);
-                    g.FillRectangle(w, 8, 18, 16, 3);
+                    System.Drawing.Color.FromArgb(255, 56, 189, 248),
+                    System.Drawing.Color.FromArgb(255, 52, 211, 153),
+                    System.Drawing.Color.FromArgb(255, 129, 140, 248),
+                    System.Drawing.Color.FromArgb(255, 244, 114, 182)
+                };
+                for (int i = 0; i < 4; i++)
+                {
+                    using (var b = new SolidBrush(cols[i]))
+                        g.FillRectangle(b, 5 + i * 6, 11, 4, 5);
                 }
+                using (var line = new SolidBrush(System.Drawing.Color.FromArgb(200, 255, 255, 255)))
+                    g.FillRectangle(line, 5, 19, 22, 2);
                 return Icon.FromHandle(bmp.GetHicon());
             }
         }

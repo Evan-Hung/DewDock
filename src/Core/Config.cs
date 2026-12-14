@@ -35,6 +35,7 @@ namespace DewDock.Core
         public bool HideDesktopIcons = true;
         public bool IncludePublicDesktop = true;
         public bool ExcludeFolderShortcuts = true;
+        public string ArchiveAppsDir = "";        // Optional folder for archived/infrequent apps (default: <appRoot>\archive_apps)
 
         public static AppConfig Load(string path)
         {
@@ -71,6 +72,7 @@ namespace DewDock.Core
                         case "HideDesktopIcons": bool.TryParse(v, out cfg.HideDesktopIcons); break;
                         case "IncludePublicDesktop": bool.TryParse(v, out cfg.IncludePublicDesktop); break;
                         case "ExcludeFolderShortcuts": bool.TryParse(v, out cfg.ExcludeFolderShortcuts); break;
+                        case "ArchiveAppsDir": cfg.ArchiveAppsDir = v; break;
                     }
                 }
             }
@@ -105,6 +107,7 @@ namespace DewDock.Core
                 sb.AppendLine("HideDesktopIcons=" + HideDesktopIcons);
                 sb.AppendLine("IncludePublicDesktop=" + IncludePublicDesktop);
                 sb.AppendLine("ExcludeFolderShortcuts=" + ExcludeFolderShortcuts);
+                sb.AppendLine("ArchiveAppsDir=" + (ArchiveAppsDir ?? ""));
                 File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
             }
             catch { }
@@ -134,6 +137,61 @@ namespace DewDock.Core
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 var lines = new List<string> { "# " + headerComment };
                 lines.AddRange(items);
+                File.WriteAllLines(path, lines, new UTF8Encoding(true));
+            }
+            catch { }
+        }
+    }
+
+    public class LaunchpadGroup
+    {
+        public string Name;
+        public List<string> Apps = new List<string>();
+    }
+
+    public static class GroupFileStore
+    {
+        public static List<LaunchpadGroup> Load(string path)
+        {
+            var result = new List<LaunchpadGroup>();
+            try
+            {
+                if (!File.Exists(path)) return result;
+                foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+                {
+                    var line = raw.Trim();
+                    if (string.IsNullOrEmpty(line) || line.StartsWith("#")) continue;
+                    var parts = line.Split('|');
+                    if (parts.Length == 0) continue;
+                    string gName = parts[0].Trim();
+                    if (string.IsNullOrEmpty(gName)) continue;
+                    var grp = new LaunchpadGroup { Name = gName };
+                    for (int i = 1; i < parts.Length; i++)
+                    {
+                        string app = parts[i].Trim();
+                        if (!string.IsNullOrEmpty(app) && !grp.Apps.Any(x => string.Equals(x, app, StringComparison.OrdinalIgnoreCase)))
+                            grp.Apps.Add(app);
+                    }
+                    result.Add(grp);
+                }
+            }
+            catch { }
+            return result;
+        }
+
+        public static void Save(string path, List<LaunchpadGroup> groups)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                var lines = new List<string> { "# DewDock Custom Launchpad Groups (Format: GroupName|App1|App2|...)" };
+                foreach (var g in groups)
+                {
+                    if (string.IsNullOrWhiteSpace(g.Name)) continue;
+                    string safeName = g.Name.Trim().Replace("|", "-");
+                    var apps = g.Apps.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim().Replace("|", "-"));
+                    lines.Add(safeName + "|" + string.Join("|", apps));
+                }
                 File.WriteAllLines(path, lines, new UTF8Encoding(true));
             }
             catch { }

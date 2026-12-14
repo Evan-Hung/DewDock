@@ -29,6 +29,7 @@
 | `src/UI/ClockWindow.cs` | 原生桌面大时钟与日期窗口 | 修改时钟字体/格式、在时钟下方加**每日一句 / 倒数日 / 天气 / CPU 内存条** |
 | `src/UI/DockWindow.cs` | 悬空倒影 Dock 主窗口、水面倒影、滚轮动画、拖拽排序、新应用监听、托盘 | 调整倒影强弱/高度、添加悬停放大动画、修改左右固定按钮（如加回收站/截图/便签） |
 | `src/UI/ControlCenterWindow.cs` | 苹果风控制中心面板 | 把新增的 DIY 开关或滑块暴露到可视化控制面板 |
+| `src/UI/LaunchpadWindow.cs` | macOS 风格多分类应用启动台（自定义分组 / 收纳箱 / 桌面文件夹 / 搜索） | 修改启动台列数、新增自定义快捷分类标签或定制文件夹展示样式 |
 | `src/UI/OrderManagerWindow.cs` | 图标拖拽排序与显示/隐藏管理器 | 增加分组标签、搜索过滤或一键重置排序 |
 
 ### 运行时数据文件（首次运行自动生成在 `data/`）
@@ -65,7 +66,8 @@
 | `AutoHideTaskbar` | `true` | 启动极简模式时是否自动隐藏 Windows 任务栏 |
 | `HideDesktopIcons` | `true` | 启动极简模式时是否自动隐藏桌面原有杂乱图标 |
 | `IncludePublicDesktop` | `true` | 是否同时扫描系统公共桌面（`Public\Desktop`）的应用 |
-| `ExcludeFolderShortcuts` | `true` | 是否自动排除文件夹快捷方式，仅在 Dock 显示软件 |
+| `ExcludeFolderShortcuts` | `true` | 是否自动排除文件夹快捷方式，仅在 Dock 显示软件（桌面文件夹会自动收录进启动台） |
+| `ArchiveAppsDir` | 空（默认 `archive_apps`） | 不常用软件收纳箱目录路径（供启动台「收纳箱」分类读取） |
 
 ---
 

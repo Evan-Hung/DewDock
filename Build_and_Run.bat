@@ -13,10 +13,12 @@ if not exist "%CSC%" (
 )
 
 if not exist "%ROOT%dist" mkdir "%ROOT%dist"
-taskkill /F /IM DewDock.exe >nul 2>&1
+if /i not "%~1"=="--no-run" taskkill /F /IM DewDock.exe >nul 2>&1
 
 echo [DewDock] Compiling native 64-bit WPF binary...
-"%CSC%" /nologo /target:winexe /optimize+ /platform:x64 ^
+set "ICON_ARG="
+if exist "%ROOT%assets\DewDock.ico" set "ICON_ARG=/win32icon:"%ROOT%assets\DewDock.ico""
+"%CSC%" /nologo /target:winexe /optimize+ /platform:x64 %ICON_ARG% ^
   /out:"%OUT%" ^
   /reference:"%WPF%\PresentationFramework.dll" ^
   /reference:"%WPF%\PresentationCore.dll" ^
@@ -34,6 +36,7 @@ echo [DewDock] Compiling native 64-bit WPF binary...
   "%ROOT%src\UI\ClockWindow.cs" ^
   "%ROOT%src\UI\OrderManagerWindow.cs" ^
   "%ROOT%src\UI\ControlCenterWindow.cs" ^
+  "%ROOT%src\UI\LaunchpadWindow.cs" ^
   "%ROOT%src\UI\DockWindow.cs"
 
 if errorlevel 1 (
