@@ -17,6 +17,7 @@ namespace DewDock.Core
         public bool FrequentOnly = false;
         public bool ShowBackdropPill = false;
         public double ReflectionOpacity = 0.76;
+        public double ScrollBarSensitivity = 0.70; // 0.25 ~ 2.50 (lower = finer control)
 
         // Built-in Desktop Clock settings (zero Rainmeter dependency!)
         public bool ShowClock = true;
@@ -58,6 +59,7 @@ namespace DewDock.Core
                         case "FrequentOnly": bool.TryParse(v, out cfg.FrequentOnly); break;
                         case "ShowBackdropPill": bool.TryParse(v, out cfg.ShowBackdropPill); break;
                         case "ReflectionOpacity": double.TryParse(v, out cfg.ReflectionOpacity); break;
+                        case "ScrollBarSensitivity": double.TryParse(v, out cfg.ScrollBarSensitivity); break;
                         case "ShowClock": bool.TryParse(v, out cfg.ShowClock); break;
                         case "ClockTopPercent": double.TryParse(v, out cfg.ClockTopPercent); break;
                         case "ClockFontSize": double.TryParse(v, out cfg.ClockFontSize); break;
@@ -91,6 +93,7 @@ namespace DewDock.Core
                 sb.AppendLine("FrequentOnly=" + FrequentOnly);
                 sb.AppendLine("ShowBackdropPill=" + ShowBackdropPill);
                 sb.AppendLine("ReflectionOpacity=" + ReflectionOpacity);
+                sb.AppendLine("ScrollBarSensitivity=" + ScrollBarSensitivity.ToString("F2"));
                 sb.AppendLine("ShowClock=" + ShowClock);
                 sb.AppendLine("ClockTopPercent=" + ClockTopPercent.ToString("F3"));
                 sb.AppendLine("ClockFontSize=" + ClockFontSize);

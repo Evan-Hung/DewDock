@@ -138,6 +138,34 @@ namespace DewDock.UI
             Grid.SetColumn(segSize, 0); Grid.SetColumn(segCnt, 2);
             twoCol.Children.Add(segSize); twoCol.Children.Add(segCnt);
             c1.Children.Add(twoCol);
+
+            // Scrollbar Drag Sensitivity Slider + 4 Quick Presets
+            var sHeader = new Grid { Margin = new Thickness(2, 9, 2, 3) };
+            sHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            sHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            double curSens = Math.Max(0.25, Math.Min(2.50, _dock.Config.ScrollBarSensitivity));
+            var sValText = new TextBlock { Text = curSens.ToString("F2") + "x", FontFamily = new FontFamily("Segoe UI"), FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.AppleBlue };
+            sHeader.Children.Add(new TextBlock { Text = "滚动条拖动灵敏度", FontFamily = AppleTheme.FontCN, FontSize = 11.5, Foreground = AppleTheme.TextSecondary });
+            Grid.SetColumn(sValText, 1); sHeader.Children.Add(sValText);
+            c1.Children.Add(sHeader);
+
+            var sensSlider = new Slider { Minimum = 0.25, Maximum = 2.50, SmallChange = 0.05, LargeChange = 0.20, TickFrequency = 0.05, IsSnapToTickEnabled = true, Value = curSens, Margin = new Thickness(0, 0, 0, 5), Cursor = Cursors.Hand };
+            bool syncS = false;
+            sensSlider.ValueChanged += (s, e) =>
+            {
+                if (syncS) return;
+                double nv = Math.Round(e.NewValue, 2);
+                sValText.Text = nv.ToString("F2") + "x";
+                _dock.SetScrollBarSensitivity(nv, false);
+            };
+            sensSlider.PreviewMouseLeftButtonUp += (s, e) => _dock.SaveConfigPublic();
+            c1.Children.Add(sensSlider);
+
+            double snapS = (curSens < 0.55) ? 0.40 : (curSens < 0.85 ? 0.70 : (curSens < 1.30 ? 1.00 : 1.60));
+            c1.Children.Add(AppleTheme.MakeSegmentedControl(new[] {
+                Tuple.Create("精细", 0.40), Tuple.Create("舒适", 0.70), Tuple.Create("标准", 1.00), Tuple.Create("疾速", 1.60)
+            }, snapS, v => { syncS = true; sensSlider.Value = v; sValText.Text = v.ToString("F2") + "x"; syncS = false; _dock.SetScrollBarSensitivity(v, true); }));
+
             card1.Child = c1;
             stack.Children.Add(card1);
 
@@ -203,7 +231,14 @@ namespace DewDock.UI
                 TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 6, 4, 0)
             });
 
-            outer.Child = stack;
+            var sv = new ScrollViewer
+            {
+                Content = stack,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                MaxHeight = Math.Max(520, SystemParameters.PrimaryScreenHeight - 100)
+            };
+            outer.Child = sv;
             Content = outer;
         }
 

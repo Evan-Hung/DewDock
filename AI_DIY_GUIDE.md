@@ -54,6 +54,7 @@
 | `FrequentOnly` | `false` | `true` 只显示首屏常用图标；`false` 滚轮滚动查看全部桌面应用 |
 | `ShowBackdropPill` | `false` | `false` 无底框纯粹水面倒影；`true` 显示微磨砂玻璃底框 |
 | `ReflectionOpacity` | `0.76` | 水面倒影透明度（`0.0` 关闭倒影 ~ `1.0` 最强倒影） |
+| `ScrollBarSensitivity` | `0.70` | 底部白色滚动条手拖灵敏度倍率（`0.25` 精细 ~ `2.50` 疾速） |
 | `ShowClock` | `true` | 是否显示内置桌面居中大时钟 |
 | `ClockTopPercent` | `0.150` | 时钟距离屏幕顶部的高度占比（默认 `15%`，为顶部灵动岛留出安全区） |
 | `ClockFontSize` | `92` | 时钟数字字号（推荐 `64`–`128`） |

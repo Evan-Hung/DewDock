@@ -59,6 +59,8 @@ namespace DewDock.UI
         private Border _scrollTrack;
         private Border _scrollThumb;
         private bool _draggingScrollBar = false;
+        private double _scrollDragStartX = 0;
+        private double _scrollDragStartOffset = 0;
         private Button _btnLeft;
         private Button _btnRight;
         private Border _outerShell;
@@ -332,6 +334,7 @@ namespace DewDock.UI
         public void SetVisibleCount(int v) { Config.VisibleCount = v; SaveConfigPublic(); PopulateItems(true); }
         public void SetFrequentOnly(bool v) { Config.FrequentOnly = v; SaveConfigPublic(); PopulateItems(false); }
         public void SetBackdropPill(bool v) { Config.ShowBackdropPill = v; SaveConfigPublic(); ApplyBackdropStyle(); }
+        public void SetScrollBarSensitivity(double v, bool saveNow = true) { Config.ScrollBarSensitivity = Math.Max(0.25, Math.Min(2.50, Math.Round(v, 2))); if (saveNow) SaveConfigPublic(); }
         public void SetLightTheme(bool isLight) { AppleTheme.IsLight = isLight; Config.Theme = isLight ? "Light" : "Dark"; SaveConfigPublic(); }
         public void ToggleDesktopIcons() { NativeWin32.SetDesktopIconsHidden(!NativeWin32.AreDesktopIconsHidden()); }
         public bool IsAutoStartEnabled() { return NativeWin32.IsAutoStartEnabled(); }
@@ -479,13 +482,13 @@ namespace DewDock.UI
 
             _scrollTrack = new Border
             {
-                Width = 148, Height = 5, CornerRadius = new CornerRadius(2.5),
+                Width = 190, Height = 5, CornerRadius = new CornerRadius(2.5),
                 Background = new SolidColorBrush(Color.FromArgb(78, 255, 255, 255)),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
             };
             _scrollThumb = new Border
             {
-                Width = 44, Height = 5, CornerRadius = new CornerRadius(2.5),
+                Width = 52, Height = 5, CornerRadius = new CornerRadius(2.5),
                 Background = new SolidColorBrush(Color.FromArgb(225, 255, 255, 255)),
                 HorizontalAlignment = HorizontalAlignment.Left
             };
@@ -493,7 +496,7 @@ namespace DewDock.UI
 
             _scrollHitArea = new Border
             {
-                Width = 168, Height = 20,
+                Width = 212, Height = 20,
                 Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
                 Cursor = Cursors.Hand,
@@ -515,20 +518,38 @@ namespace DewDock.UI
             _scrollHitArea.PreviewMouseWheel += OnDockMouseWheel;
             _scrollHitArea.MouseLeftButtonDown += (s, e) =>
             {
+                double max = _scroller.ScrollableWidth;
+                if (max <= 0) return;
                 _draggingScrollBar = true;
-                _animatingScroll = false;
-                CompositionTarget.Rendering -= OnSmoothScrollFrame;
                 HideTooltip();
                 setBarExpanded(true);
                 _scrollHitArea.CaptureMouse();
-                ScrubScrollBarTo(e.GetPosition(_scrollTrack).X);
+
+                double localX = e.GetPosition(_scrollTrack).X;
+                double thumbLeft = _scrollThumb.Margin.Left;
+                double thumbW = Math.Max(26, _scrollThumb.Width);
+                bool hitThumb = (localX >= thumbLeft - 8 && localX <= thumbLeft + thumbW + 8);
+                if (hitThumb)
+                {
+                    _scrollDragStartX = localX;
+                    _scrollDragStartOffset = _scroller.HorizontalOffset;
+                }
+                else
+                {
+                    double usable = Math.Max(1.0, _scrollTrack.Width - thumbW);
+                    double frac = Math.Max(0.0, Math.Min(1.0, (localX - thumbW / 2.0) / usable));
+                    double jumpOffset = max * frac;
+                    _scrollDragStartX = localX;
+                    _scrollDragStartOffset = jumpOffset;
+                    SmoothScrollTo(jumpOffset);
+                }
                 e.Handled = true;
             };
             _scrollHitArea.MouseMove += (s, e) =>
             {
                 if (_draggingScrollBar && e.LeftButton == MouseButtonState.Pressed)
                 {
-                    ScrubScrollBarTo(e.GetPosition(_scrollTrack).X);
+                    ScrubScrollBarRelative(e.GetPosition(_scrollTrack).X);
                     e.Handled = true;
                 }
             };
@@ -961,26 +982,43 @@ namespace DewDock.UI
             e.Handled = true;
         }
 
-        private void ScrubScrollBarTo(double localX)
+        private void SmoothScrollTo(double offset)
         {
             double max = _scroller.ScrollableWidth;
             if (max <= 0) return;
-            double thumbW = Math.Max(22, _scrollThumb.Width);
+            _targetOffset = Math.Max(0, Math.Min(max, offset));
+            if (!_animatingScroll)
+            {
+                _animatingScroll = true;
+                _currentOffset = _scroller.HorizontalOffset;
+                CompositionTarget.Rendering += OnSmoothScrollFrame;
+            }
+        }
+
+        private void ScrubScrollBarRelative(double curX)
+        {
+            double max = _scroller.ScrollableWidth;
+            if (max <= 0) return;
+            double thumbW = Math.Max(26, _scrollThumb.Width);
             double usable = Math.Max(1.0, _scrollTrack.Width - thumbW);
-            double frac = Math.Max(0.0, Math.Min(1.0, (localX - thumbW / 2.0) / usable));
-            double offset = max * frac;
-            _currentOffset = offset;
-            _targetOffset = offset;
-            _scroller.ScrollToHorizontalOffset(offset);
-            UpdateScrollIndicators();
+            double sens = Math.Max(0.25, Math.Min(2.50, Config.ScrollBarSensitivity));
+            double dx = curX - _scrollDragStartX;
+            double raw = _scrollDragStartOffset + dx * (max / usable) * sens;
+            double clamped = Math.Max(0.0, Math.Min(max, raw));
+            // Prevent dead-zone when reversing direction past bounds
+            if (raw != clamped)
+            {
+                _scrollDragStartX = curX;
+                _scrollDragStartOffset = clamped;
+            }
+            SmoothScrollTo(clamped);
         }
 
         private void ScrollTargetBy(double delta)
         {
             double max = _scroller.ScrollableWidth;
             if (max <= 0) return;
-            _targetOffset = Math.Max(0, Math.Min(max, _targetOffset + delta));
-            if (!_animatingScroll) { _animatingScroll = true; _currentOffset = _scroller.HorizontalOffset; CompositionTarget.Rendering += OnSmoothScrollFrame; }
+            SmoothScrollTo(_targetOffset + delta);
         }
 
         private void OnSmoothScrollFrame(object sender, EventArgs e)
@@ -991,7 +1029,8 @@ namespace DewDock.UI
                 _currentOffset = _targetOffset; _scroller.ScrollToHorizontalOffset(_currentOffset);
                 CompositionTarget.Rendering -= OnSmoothScrollFrame; _animatingScroll = false; UpdateScrollIndicators(); return;
             }
-            _currentOffset += diff * 0.24; _scroller.ScrollToHorizontalOffset(_currentOffset); UpdateScrollIndicators();
+            double factor = _draggingScrollBar ? 0.42 : 0.24;
+            _currentOffset += diff * factor; _scroller.ScrollToHorizontalOffset(_currentOffset); UpdateScrollIndicators();
         }
 
         private void UpdateScrollIndicators()
