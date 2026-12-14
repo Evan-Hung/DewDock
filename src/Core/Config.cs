@@ -197,4 +197,45 @@ namespace DewDock.Core
             catch { }
         }
     }
+
+    public static class AliasFileStore
+    {
+        public static Dictionary<string, string> Load(string path)
+        {
+            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                if (!File.Exists(path)) return dict;
+                foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+                {
+                    var line = raw.Trim();
+                    if (string.IsNullOrEmpty(line) || line.StartsWith("#")) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim();
+                    string v = line.Substring(eq + 1).Trim();
+                    if (!string.IsNullOrEmpty(k) && !string.IsNullOrEmpty(v))
+                        dict[k] = v;
+                }
+            }
+            catch { }
+            return dict;
+        }
+
+        public static void Save(string path, Dictionary<string, string> aliases)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                var lines = new List<string> { "# DewDock Display Name Aliases (Non-destructive; format: OriginalName=CustomName)" };
+                foreach (var kv in aliases.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+                        lines.Add(kv.Key.Trim() + "=" + kv.Value.Trim());
+                }
+                File.WriteAllLines(path, lines, new UTF8Encoding(true));
+            }
+            catch { }
+        }
+    }
 }

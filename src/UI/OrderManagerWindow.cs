@@ -14,6 +14,8 @@ namespace DewDock.UI
     public class DockItemData
     {
         public string Name;
+        public string DisplayName;
+        public string Label { get { return !string.IsNullOrWhiteSpace(DisplayName) ? DisplayName : Name; } }
         public string FullPath;
         public string SpecialAction;
         public BitmapSource Icon;
@@ -22,6 +24,7 @@ namespace DewDock.UI
     internal class OrderEntry
     {
         public string Name;
+        public string Label;
         public BitmapSource Icon;
         public bool Visible;
         public bool IsNew;
@@ -43,6 +46,7 @@ namespace DewDock.UI
             _entries = allApps.Select(a => new OrderEntry
             {
                 Name = a.Name,
+                Label = a.Label,
                 Icon = a.Icon,
                 Visible = !hiddenSet.Contains(a.Name),
                 IsNew = newSet != null && newSet.Contains(a.Name)
@@ -223,7 +227,7 @@ namespace DewDock.UI
 
                 row.Children.Add(new TextBlock
                 {
-                    Text = entry.Name, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center,
+                    Text = entry.Label, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center,
                     Foreground = entry.Visible ? AppleTheme.TextPrimary : AppleTheme.TextSecondary
                 });
 

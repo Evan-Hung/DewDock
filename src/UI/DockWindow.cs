@@ -33,12 +33,14 @@ namespace DewDock.UI
         private readonly string _archiveOrderPath;
         private readonly string _folderOrderPath;
         private readonly string _groupsPath;
+        private readonly string _aliasesPath;
 
         public AppConfig Config;
         private List<string> _customOrder = new List<string>();
         private List<string> _archiveOrder = new List<string>();
         private List<string> _folderOrder = new List<string>();
         private List<LaunchpadGroup> _groups = new List<LaunchpadGroup>();
+        private Dictionary<string, string> _aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private HashSet<string> _hiddenApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private HashSet<string> _newApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private List<DockItemData> _allDiscoveredApps = new List<DockItemData>();
@@ -107,6 +109,7 @@ namespace DewDock.UI
             _archiveOrderPath = Path.Combine(_dataDir, "archive_order.txt");
             _folderOrderPath = Path.Combine(_dataDir, "folder_order.txt");
             _groupsPath = Path.Combine(_dataDir, "groups.txt");
+            _aliasesPath = Path.Combine(_dataDir, "aliases.txt");
 
             Config = AppConfig.Load(_configPath);
             AppleTheme.IsLight = string.Equals(Config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
@@ -114,6 +117,7 @@ namespace DewDock.UI
             _archiveOrder = ListFileStore.ReadLines(_archiveOrderPath);
             _folderOrder = ListFileStore.ReadLines(_folderOrderPath);
             _groups = GroupFileStore.Load(_groupsPath);
+            _aliases = AliasFileStore.Load(_aliasesPath);
             _hiddenApps = new HashSet<string>(ListFileStore.ReadLines(_hiddenPath), StringComparer.OrdinalIgnoreCase);
             _newApps = new HashSet<string>(ListFileStore.ReadLines(_newPath), StringComparer.OrdinalIgnoreCase);
 
@@ -502,7 +506,7 @@ namespace DewDock.UI
                     if (ext != ".lnk" && ext != ".exe" && ext != ".url") continue;
                     string baseName = Path.GetFileNameWithoutExtension(file);
                     if (dict.ContainsKey(baseName)) continue;
-                    dict[baseName] = new DockItemData { Name = baseName, FullPath = file, Icon = ShellIconHelper.GetHighResIcon(file, 256) };
+                    dict[baseName] = new DockItemData { Name = baseName, DisplayName = GetAlias(baseName), FullPath = file, Icon = ShellIconHelper.GetHighResIcon(file, 256) };
                 }
                 foreach (var sub in Directory.GetDirectories(dir))
                 {
@@ -512,10 +516,16 @@ namespace DewDock.UI
                         if ((attr & FileAttributes.Hidden) != 0 || (attr & FileAttributes.System) != 0) continue;
                         string nm = Path.GetFileName(sub);
                         if (string.IsNullOrEmpty(nm) || dict.ContainsKey(nm)) continue;
-                        dict[nm] = new DockItemData { Name = nm, FullPath = sub, Icon = ShellIconHelper.GetHighResIcon(sub, 256) };
+                        dict[nm] = new DockItemData { Name = nm, DisplayName = GetAlias(nm), FullPath = sub, Icon = ShellIconHelper.GetHighResIcon(sub, 256) };
                     }
                     catch { }
                 }
+            }
+            // Also include any Dock/Desktop apps the user dragged down into Archive Box (stored cleanly in _hiddenApps!)
+            foreach (var a in _allDiscoveredApps)
+            {
+                if (_hiddenApps.Contains(a.Name) && !dict.ContainsKey(a.Name))
+                    dict[a.Name] = a;
             }
             var ordered = new List<DockItemData>();
             foreach (var name in _archiveOrder) { if (dict.ContainsKey(name)) { ordered.Add(dict[name]); dict.Remove(name); } }
@@ -541,7 +551,7 @@ namespace DewDock.UI
                         if ((attr & FileAttributes.Hidden) != 0 || (attr & FileAttributes.System) != 0) continue;
                         string nm = Path.GetFileName(sub);
                         if (string.IsNullOrEmpty(nm) || dict.ContainsKey(nm)) continue;
-                        dict[nm] = new DockItemData { Name = nm, FullPath = sub, Icon = ShellIconHelper.GetHighResIcon(sub, 256) };
+                        dict[nm] = new DockItemData { Name = nm, DisplayName = GetAlias(nm), FullPath = sub, Icon = ShellIconHelper.GetHighResIcon(sub, 256) };
                     }
                     catch { }
                 }
@@ -550,7 +560,7 @@ namespace DewDock.UI
                     if (!ShellIconHelper.IsFolderShortcut(file)) continue;
                     string baseName = Path.GetFileNameWithoutExtension(file);
                     if (dict.ContainsKey(baseName)) continue;
-                    dict[baseName] = new DockItemData { Name = baseName, FullPath = file, Icon = ShellIconHelper.GetHighResIcon(file, 256) };
+                    dict[baseName] = new DockItemData { Name = baseName, DisplayName = GetAlias(baseName), FullPath = file, Icon = ShellIconHelper.GetHighResIcon(file, 256) };
                 }
             }
             var ordered = new List<DockItemData>();
@@ -599,23 +609,27 @@ namespace DewDock.UI
 
         public void PromoteArchiveItemToDock(DockItemData item, string insertBeforeApp = null)
         {
-            if (item == null || string.IsNullOrEmpty(item.FullPath)) return;
+            if (item == null) return;
             try
             {
-                Directory.CreateDirectory(_customAppsDir);
-                string ext = Path.GetExtension(item.FullPath).ToLowerInvariant();
-                string dst = Path.Combine(_customAppsDir, item.Name + (ext == ".url" ? ".url" : ".lnk"));
-                if (ext == ".lnk" || ext == ".url")
+                bool alreadyInDesktop = _allDiscoveredApps.Any(a => string.Equals(a.Name, item.Name, StringComparison.OrdinalIgnoreCase));
+                if (!alreadyInDesktop && !string.IsNullOrEmpty(item.FullPath))
                 {
-                    File.Copy(item.FullPath, dst, true);
-                }
-                else
-                {
-                    dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                    dynamic sc = shell.CreateShortcut(dst);
-                    sc.TargetPath = item.FullPath;
-                    sc.WorkingDirectory = Path.GetDirectoryName(item.FullPath) ?? "";
-                    sc.Save();
+                    Directory.CreateDirectory(_customAppsDir);
+                    string ext = Path.GetExtension(item.FullPath).ToLowerInvariant();
+                    string dst = Path.Combine(_customAppsDir, item.Name + (ext == ".url" ? ".url" : ".lnk"));
+                    if (ext == ".lnk" || ext == ".url")
+                    {
+                        File.Copy(item.FullPath, dst, true);
+                    }
+                    else
+                    {
+                        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                        dynamic sc = shell.CreateShortcut(dst);
+                        sc.TargetPath = item.FullPath;
+                        sc.WorkingDirectory = Path.GetDirectoryName(item.FullPath) ?? "";
+                        sc.Save();
+                    }
                 }
                 _hiddenApps.Remove(item.Name);
                 _newApps.Remove(item.Name);
@@ -625,6 +639,43 @@ namespace DewDock.UI
                     idx = _customOrder.FindIndex(x => string.Equals(x, insertBeforeApp, StringComparison.OrdinalIgnoreCase));
                 if (idx >= 0) _customOrder.Insert(idx, item.Name);
                 else _customOrder.Insert(Math.Min(Config.VisibleCount, _customOrder.Count), item.Name);
+                SaveLists();
+                PopulateItems(true);
+            }
+            catch { }
+        }
+
+        public void DemoteCommonItemToArchive(DockItemData item, string insertBeforeApp = null)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.Name)) return;
+            try
+            {
+                // If this item was previously promoted from ArchiveAppsDir into custom_apps, clean up the duplicate copy cleanly
+                string archDir = GetResolvedArchiveDir();
+                if (!string.IsNullOrEmpty(item.FullPath) &&
+                    item.FullPath.StartsWith(_customAppsDir, StringComparison.OrdinalIgnoreCase) &&
+                    Directory.Exists(archDir))
+                {
+                    bool existsInArchive = Directory.GetFiles(archDir).Any(f => string.Equals(Path.GetFileNameWithoutExtension(f), item.Name, StringComparison.OrdinalIgnoreCase))
+                        || Directory.GetDirectories(archDir).Any(d => string.Equals(Path.GetFileName(d), item.Name, StringComparison.OrdinalIgnoreCase));
+                    if (existsInArchive)
+                    {
+                        try { File.Delete(item.FullPath); } catch { }
+                    }
+                }
+
+                _hiddenApps.Add(item.Name);
+                _newApps.Remove(item.Name);
+                RemoveAppFromAllGroups(item.Name);
+
+                _archiveOrder.RemoveAll(x => string.Equals(x, item.Name, StringComparison.OrdinalIgnoreCase));
+                int idx = -1;
+                if (!string.IsNullOrEmpty(insertBeforeApp))
+                    idx = _archiveOrder.FindIndex(x => string.Equals(x, insertBeforeApp, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0) _archiveOrder.Insert(idx, item.Name);
+                else _archiveOrder.Insert(0, item.Name);
+
+                ListFileStore.WriteLines(_archiveOrderPath, "DewDock Archive Apps Order", _archiveOrder);
                 SaveLists();
                 PopulateItems(true);
             }
@@ -757,6 +808,104 @@ namespace DewDock.UI
             if (s <= 0) return;
             string it = g.Apps[s]; g.Apps.RemoveAt(s); g.Apps.Insert(0, it);
             GroupFileStore.Save(_groupsPath, _groups);
+        }
+
+        public string GetAlias(string originalName)
+        {
+            string v;
+            return (!string.IsNullOrEmpty(originalName) && _aliases.TryGetValue(originalName, out v)) ? v : null;
+        }
+
+        public void SetItemAlias(string originalName, string newDisplayName)
+        {
+            if (string.IsNullOrWhiteSpace(originalName)) return;
+            string cleaned = (newDisplayName ?? "").Trim();
+            if (string.IsNullOrEmpty(cleaned) || string.Equals(cleaned, originalName, StringComparison.Ordinal))
+                _aliases.Remove(originalName);
+            else
+                _aliases[originalName] = cleaned;
+            AliasFileStore.Save(_aliasesPath, _aliases);
+            foreach (var a in _allDiscoveredApps)
+                if (string.Equals(a.Name, originalName, StringComparison.OrdinalIgnoreCase))
+                    a.DisplayName = GetAlias(a.Name);
+            PopulateItems(true);
+        }
+
+        public bool PromptRenameItem(DockItemData item, Window owner = null)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.Name)) return false;
+            bool changed = false;
+            var dlg = new Window
+            {
+                WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
+                ShowInTaskbar = false, ResizeMode = ResizeMode.NoResize, Topmost = true,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                SizeToContent = SizeToContent.WidthAndHeight, FontFamily = AppleTheme.FontCN
+            };
+            if (owner != null && owner.IsVisible) { dlg.Owner = owner; dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner; }
+
+            var card = new Border
+            {
+                Width = 368, CornerRadius = new CornerRadius(18), Background = AppleTheme.PanelBg,
+                BorderBrush = AppleTheme.BorderRim, BorderThickness = new Thickness(1),
+                Margin = new Thickness(16), Padding = new Thickness(20, 16, 20, 16),
+                Effect = new DropShadowEffect { BlurRadius = 28, ShadowDepth = 8, Opacity = 0.60, Color = Colors.Black }
+            };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock { Text = "重命名显示名称", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary });
+            sp.Children.Add(new TextBlock { Text = "原文件名：" + item.Name + "（仅改显示名，不改原文件）", FontSize = 11.2, Foreground = AppleTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
+
+            var inputBox = new TextBox
+            {
+                Text = item.Label, FontFamily = AppleTheme.FontCN, FontSize = 13.5,
+                Foreground = AppleTheme.TextPrimary, CaretBrush = AppleTheme.AppleBlue,
+                Background = AppleTheme.CardBg, BorderBrush = AppleTheme.AppleBlue, BorderThickness = new Thickness(1.2),
+                Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 12, 0, 14)
+            };
+            sp.Children.Add(inputBox);
+
+            Func<string, bool, Action, Border> makeBtn = (lbl, accent, onClick) =>
+            {
+                Brush nBg = accent ? new SolidColorBrush(Color.FromArgb(AppleTheme.IsLight ? (byte)32 : (byte)58, 10, 132, 255)) : AppleTheme.CardBg;
+                Brush fg = accent ? (AppleTheme.IsLight ? AppleTheme.AppleBlue : new SolidColorBrush(Color.FromRgb(135, 200, 255))) : AppleTheme.TextPrimary;
+                var b = new Border
+                {
+                    CornerRadius = new CornerRadius(11), Background = nBg,
+                    BorderBrush = accent ? new SolidColorBrush(Color.FromArgb(120, 10, 132, 255)) : AppleTheme.SubtleLine,
+                    BorderThickness = new Thickness(1), Padding = new Thickness(12, 5, 12, 5), Cursor = Cursors.Hand,
+                    Child = new TextBlock { Text = lbl, FontSize = 12, FontWeight = accent ? FontWeights.SemiBold : FontWeights.Normal, Foreground = fg }
+                };
+                b.MouseEnter += (s, e) => b.Background = AppleTheme.HoverBg;
+                b.MouseLeave += (s, e) => b.Background = nBg;
+                b.MouseLeftButtonUp += (s, e) => { onClick(); e.Handled = true; };
+                return b;
+            };
+
+            var btnGrid = new Grid();
+            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var resetBtn = makeBtn("恢复原名", false, () => { SetItemAlias(item.Name, ""); changed = true; dlg.Close(); });
+            resetBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            Grid.SetColumn(resetBtn, 0); btnGrid.Children.Add(resetBtn);
+
+            var rightBtns = new StackPanel { Orientation = Orientation.Horizontal };
+            var cancelBtn = makeBtn("取消", false, () => dlg.Close());
+            cancelBtn.Margin = new Thickness(0, 0, 8, 0);
+            var okBtn = makeBtn("确定", true, () => { SetItemAlias(item.Name, inputBox.Text); changed = true; dlg.Close(); });
+            rightBtns.Children.Add(cancelBtn); rightBtns.Children.Add(okBtn);
+            Grid.SetColumn(rightBtns, 1); btnGrid.Children.Add(rightBtns);
+            sp.Children.Add(btnGrid);
+
+            card.Child = sp; dlg.Content = card;
+            dlg.Loaded += (s, e) => { inputBox.Focus(); inputBox.SelectAll(); };
+            dlg.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Escape) dlg.Close();
+                else if (e.Key == Key.Enter) { SetItemAlias(item.Name, inputBox.Text); changed = true; dlg.Close(); }
+            };
+            dlg.ShowDialog();
+            return changed;
         }
 
         public void LaunchExternalItem(DockItemData item, bool asAdmin = false) { LaunchItem(item, asAdmin); }
@@ -1057,7 +1206,7 @@ namespace DewDock.UI
                     string baseName = Path.GetFileNameWithoutExtension(file);
                     if (dict.ContainsKey(baseName)) continue;
 
-                    dict[baseName] = new DockItemData { Name = baseName, FullPath = file, Icon = ShellIconHelper.GetHighResIcon(file, 256) };
+                    dict[baseName] = new DockItemData { Name = baseName, DisplayName = GetAlias(baseName), FullPath = file, Icon = ShellIconHelper.GetHighResIcon(file, 256) };
                     if (detectNewAgainst != null && outNewNames != null && !detectNewAgainst.Contains(baseName)) outNewNames.Add(baseName);
                 }
             }
@@ -1191,7 +1340,7 @@ namespace DewDock.UI
                 iconShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-6.0, durIn) { EasingFunction = ease });
                 reflShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(4.0, durIn) { EasingFunction = ease });
                 reflImg.BeginAnimation(OpacityProperty, new DoubleAnimation(Config.ReflectionOpacity * 0.55, durIn));
-                ShowTooltip(item.Name, slot);
+                ShowTooltip(item.Label, slot);
             };
             slot.MouseLeave += (s, e) =>
             {
@@ -1214,7 +1363,7 @@ namespace DewDock.UI
                         if (Math.Abs(cur.X - _dragStartPoint.X) > 10 || Math.Abs(cur.Y - _dragStartPoint.Y) > 10)
                         {
                             _wasDragged = true;
-                            ShowTooltip("拖到目标图标上松手换位: " + item.Name, slot);
+                            ShowTooltip("拖到目标图标上松手换位: " + item.Label, slot);
                             DragDrop.DoDragDrop(slot, new DataObject("DewDockApp", item.Name), DragDropEffects.Move);
                             _draggingAppName = null; HideTooltip();
                         }
@@ -1253,7 +1402,7 @@ namespace DewDock.UI
             var hdr = new Grid { Margin = new Thickness(8, 4, 6, 6) };
             hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            hdr.Children.Add(new TextBlock { Text = item.Name, FontFamily = AppleTheme.FontCN, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            hdr.Children.Add(new TextBlock { Text = item.Label, FontFamily = AppleTheme.FontCN, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
             var xBtn = new TextBlock { Text = "✕", FontSize = 11, Foreground = AppleTheme.TextSecondary, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
             xBtn.MouseLeftButtonUp += (s, e) => closePop();
             Grid.SetColumn(xBtn, 1); hdr.Children.Add(xBtn);
@@ -1267,6 +1416,7 @@ namespace DewDock.UI
             sp.Children.Add(AppleTheme.MakeActionRow("→", "向右移一位", "", () => { closePop(); MoveVisibleAppBy(item.Name, +1); }));
             sp.Children.Add(AppleTheme.MakeActionRow("★", "打开排序管理器...", "", () => { closePop(); OpenOrderManager(); }));
             sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
+            sp.Children.Add(AppleTheme.MakeActionRow("✎", "重命名显示名称...", "", () => { closePop(); PromptRenameItem(item); }));
             sp.Children.Add(AppleTheme.MakeActionRow("👁", "仅隐藏此图标", "", () => { closePop(); _hiddenApps.Add(item.Name); SaveLists(); PopulateItems(true); }));
             if (!string.IsNullOrEmpty(item.FullPath))
                 sp.Children.Add(AppleTheme.MakeActionRow("📂", "打开文件位置", "", () => { closePop(); try { Process.Start("explorer.exe", "/select,\"" + item.FullPath + "\""); } catch { } }));
