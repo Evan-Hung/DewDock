@@ -43,6 +43,13 @@ namespace DewDock
                 lp.RenderStandalonePreview(args[1]);
                 return;
             }
+            if (args.Length >= 2 && args[0] == "--render-dock-hover")
+            {
+                var app = new Application();
+                var dock = new DockWindow(appRoot, previewOnly: true);
+                dock.RenderHoverCheckPreview(args[1]);
+                return;
+            }
 
             bool createdNew;
             using (var mutex = new Mutex(true, "DewDock_OpenSource_SingleInstance_Mutex", out createdNew))

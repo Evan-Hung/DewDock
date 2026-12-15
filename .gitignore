@@ -4,7 +4,12 @@ backup/
 dist/
 *.log
 
-# Keep custom_apps folder tracked via README.txt, ignore personal shortcuts
+# Keep custom_apps & launchpad_apps folders tracked via README.txt, ignore personal shortcuts
 custom_apps/*.lnk
 custom_apps/*.exe
+custom_apps/*.url
 custom_apps/icons/
+launchpad_apps/*.lnk
+launchpad_apps/*.exe
+launchpad_apps/*.url
+archive_apps/

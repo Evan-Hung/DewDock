@@ -46,6 +46,7 @@ namespace DewDock.UI
                 Effect = new DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Opacity = 0.35, Color = Colors.Black }
             };
             track.Child = knob;
+            track.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
             track.MouseLeftButtonUp += (s, e) =>
             {
                 state = !state;
@@ -91,6 +92,7 @@ namespace DewDock.UI
                     CornerRadius = new CornerRadius(7), Padding = new Thickness(5, 4.5, 5, 4.5), Cursor = Cursors.Hand,
                     Child = new TextBlock { Text = options[i].Item1, FontFamily = FontCN, FontSize = 11.5, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
                 };
+                pill.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
                 pill.MouseLeftButtonUp += (s, e) => { highlight(idx); onSelect(val); e.Handled = true; };
                 pills.Add(pill);
                 grid.Children.Add(pill);
@@ -143,6 +145,7 @@ namespace DewDock.UI
             var normalBg = row.Background;
             row.MouseEnter += (s, e) => row.Background = danger ? new SolidColorBrush(Color.FromArgb(42, 255, 69, 58)) : HoverBg;
             row.MouseLeave += (s, e) => row.Background = normalBg;
+            row.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
             row.MouseLeftButtonUp += (s, e) => { onClick(); e.Handled = true; };
             return row;
         }

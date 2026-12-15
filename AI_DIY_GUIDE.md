@@ -37,7 +37,8 @@
 - `data/order.txt` — 自定义图标排序清单（每行一个应用名）
 - `data/hidden.txt` — 隐藏的图标清单（每行一个应用名）
 - `data/new_apps.txt` — 自动感应到的新安装软件标记清单
-- `custom_apps/` — 放进这里的 `.lnk` / `.exe` / `.url` 会自动显示在 Dock 中
+- `custom_apps/` — 放进这里的 `.lnk` / `.exe` / `.url` 会同时显示在 Dock 和应用启动台中
+- `launchpad_apps/` — 放进这里的 `.lnk` / `.exe` / `.url` 仅在应用启动台显示，不占底部 Dock 栏（兼容 `archive_apps/`）
 
 ---
 

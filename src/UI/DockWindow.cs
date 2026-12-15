@@ -25,6 +25,7 @@ namespace DewDock.UI
         private readonly string _appRootDir;
         private readonly string _dataDir;
         private readonly string _customAppsDir;
+        private readonly string _launchpadAppsDir;
         private readonly string _backupDir;
         private readonly string _configPath;
         private readonly string _orderPath;
@@ -72,6 +73,8 @@ namespace DewDock.UI
         private double _scrollDragStartOffset = 0;
         private Button _btnLeft;
         private Button _btnRight;
+        private StackPanel _divLeft;
+        private StackPanel _divRight;
         private Border _outerShell;
 
         private bool _inOriginalMode = false;
@@ -98,9 +101,11 @@ namespace DewDock.UI
             _appRootDir = appRootDir;
             _dataDir = Path.Combine(appRootDir, "data");
             _customAppsDir = Path.Combine(appRootDir, "custom_apps");
+            _launchpadAppsDir = Path.Combine(appRootDir, "launchpad_apps");
             _backupDir = Path.Combine(appRootDir, "backup");
             Directory.CreateDirectory(_dataDir);
             Directory.CreateDirectory(_customAppsDir);
+            Directory.CreateDirectory(_launchpadAppsDir);
 
             _configPath = Path.Combine(_dataDir, "config.ini");
             _orderPath = Path.Combine(_dataDir, "order.txt");
@@ -201,7 +206,8 @@ namespace DewDock.UI
             m.Items.Add(new Forms.ToolStripSeparator());
             m.Items.Add("自定义图标顺序...", null, (s, e) => Dispatcher.Invoke(new Action(OpenOrderManager)));
             m.Items.Add("刷新桌面图标与路径", null, (s, e) => Dispatcher.Invoke(new Action(RefreshDesktopApps)));
-            m.Items.Add("打开自定义软件目录 (custom_apps)", null, (s, e) => { try { Process.Start("explorer.exe", "\"" + _customAppsDir + "\""); } catch { } });
+            m.Items.Add("打开自定义软件目录 · 进 Dock (custom_apps)", null, (s, e) => { try { Directory.CreateDirectory(_customAppsDir); Process.Start("explorer.exe", "\"" + _customAppsDir + "\""); } catch { } });
+            m.Items.Add("打开仅启动台目录 · 不上 Dock (launchpad_apps)", null, (s, e) => { try { Directory.CreateDirectory(_launchpadAppsDir); Process.Start("explorer.exe", "\"" + _launchpadAppsDir + "\""); } catch { } });
             m.Items.Add(new Forms.ToolStripSeparator());
             m.Items.Add("彻底退出 DewDock", null, (s, e) => Dispatcher.Invoke(new Action(ShutdownCompletely)));
             _trayIcon.ContextMenuStrip = m;
@@ -241,7 +247,9 @@ namespace DewDock.UI
             _watchers.Clear();
 
             _watchedDesktopDir = NativeWin32.GetLiveDesktopPath();
-            var dirs = new List<string> { _watchedDesktopDir, _customAppsDir };
+            var dirs = new List<string> { _watchedDesktopDir, _customAppsDir, _launchpadAppsDir };
+            string archDir = GetResolvedArchiveDir();
+            if (!string.IsNullOrEmpty(archDir) && Directory.Exists(archDir)) dirs.Add(archDir);
             if (Config.IncludePublicDesktop) dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
 
             foreach (var d in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -292,6 +300,7 @@ namespace DewDock.UI
                     _trayIcon.ShowBalloonTip(3200, "DewDock 发现新应用", string.Join("、", newlyFound.Take(3)) + " 已收录到可选列表（标蓝 NEW），打开排序管理器可拖到首屏！", Forms.ToolTipIcon.Info);
             }
             else if (latest.Count != _allDiscoveredApps.Count) PopulateItems(true);
+            if (_activeLaunchpad != null && _activeLaunchpad.IsVisible) _activeLaunchpad.RebuildSections();
         }
 
         private void OnSourceInitialized(object sender, EventArgs e)
@@ -465,8 +474,45 @@ namespace DewDock.UI
         }
 
         public bool IsNewApp(string name) { return _newApps.Contains(name); }
+        public bool IsShownOnDock(string appName)
+        {
+            return !string.IsNullOrWhiteSpace(appName)
+                && !_hiddenApps.Contains(appName)
+                && _allDiscoveredApps.Any(a => string.Equals(a.Name, appName, StringComparison.OrdinalIgnoreCase));
+        }
         public void OpenCustomAppsFolder() { try { Directory.CreateDirectory(_customAppsDir); Process.Start("explorer.exe", "\"" + _customAppsDir + "\""); } catch { } }
+        public void OpenLaunchpadAppsFolder() { try { Directory.CreateDirectory(_launchpadAppsDir); Process.Start("explorer.exe", "\"" + _launchpadAppsDir + "\""); } catch { } }
         public void OpenLiveDesktopFolder() { try { Process.Start("explorer.exe", "\"" + NativeWin32.GetLiveDesktopPath() + "\""); } catch { } }
+
+        public bool ImportFilesToLaunchpadOnly(string[] files)
+        {
+            if (files == null || files.Length == 0) return false;
+            try
+            {
+                Directory.CreateDirectory(_launchpadAppsDir);
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                bool any = false;
+                foreach (var f in files)
+                {
+                    if (!File.Exists(f)) continue;
+                    string ext = Path.GetExtension(f).ToLowerInvariant();
+                    string baseName = Path.GetFileNameWithoutExtension(f);
+                    if (ext == ".lnk" || ext == ".url")
+                    {
+                        File.Copy(f, Path.Combine(_launchpadAppsDir, baseName + ext), true);
+                        any = true;
+                    }
+                    else if (ext == ".exe" || ext == ".bat")
+                    {
+                        dynamic sc = shell.CreateShortcut(Path.Combine(_launchpadAppsDir, baseName + ".lnk"));
+                        sc.TargetPath = f; sc.WorkingDirectory = Path.GetDirectoryName(f) ?? ""; sc.Save();
+                        any = true;
+                    }
+                }
+                return any;
+            }
+            catch { return false; }
+        }
 
         private string GetResolvedArchiveDir()
         {
@@ -497,9 +543,10 @@ namespace DewDock.UI
         public List<DockItemData> GetLaunchpadArchiveApps()
         {
             var dict = new Dictionary<string, DockItemData>(StringComparer.OrdinalIgnoreCase);
-            string dir = GetResolvedArchiveDir();
-            if (Directory.Exists(dir))
+            var scanDirs = new List<string> { _launchpadAppsDir, GetResolvedArchiveDir() };
+            foreach (var dir in scanDirs.Distinct(StringComparer.OrdinalIgnoreCase))
             {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
                 foreach (var file in Directory.GetFiles(dir))
                 {
                     string ext = Path.GetExtension(file).ToLowerInvariant();
@@ -521,7 +568,7 @@ namespace DewDock.UI
                     catch { }
                 }
             }
-            // Also include any Dock/Desktop apps the user dragged down into Archive Box (stored cleanly in _hiddenApps!)
+            // Also include any Dock/Desktop/custom_apps items toggled to Launchpad-only (stored cleanly in _hiddenApps!)
             foreach (var a in _allDiscoveredApps)
             {
                 if (_hiddenApps.Contains(a.Name) && !dict.ContainsKey(a.Name))
@@ -645,20 +692,20 @@ namespace DewDock.UI
             catch { }
         }
 
-        public void DemoteCommonItemToArchive(DockItemData item, string insertBeforeApp = null)
+        public void DemoteCommonItemToArchive(DockItemData item, string insertBeforeApp = null, bool removeFromGroups = false)
         {
             if (item == null || string.IsNullOrWhiteSpace(item.Name)) return;
             try
             {
-                // If this item was previously promoted from ArchiveAppsDir into custom_apps, clean up the duplicate copy cleanly
-                string archDir = GetResolvedArchiveDir();
+                // If this item was previously promoted from launchpad_apps or ArchiveAppsDir into custom_apps, clean up the duplicate copy cleanly
                 if (!string.IsNullOrEmpty(item.FullPath) &&
-                    item.FullPath.StartsWith(_customAppsDir, StringComparison.OrdinalIgnoreCase) &&
-                    Directory.Exists(archDir))
+                    item.FullPath.StartsWith(_customAppsDir, StringComparison.OrdinalIgnoreCase))
                 {
-                    bool existsInArchive = Directory.GetFiles(archDir).Any(f => string.Equals(Path.GetFileNameWithoutExtension(f), item.Name, StringComparison.OrdinalIgnoreCase))
-                        || Directory.GetDirectories(archDir).Any(d => string.Equals(Path.GetFileName(d), item.Name, StringComparison.OrdinalIgnoreCase));
-                    if (existsInArchive)
+                    var lpDirs = new[] { _launchpadAppsDir, GetResolvedArchiveDir() };
+                    bool existsInLpOnly = lpDirs.Where(d => !string.IsNullOrEmpty(d) && Directory.Exists(d)).Any(d =>
+                        Directory.GetFiles(d).Any(f => string.Equals(Path.GetFileNameWithoutExtension(f), item.Name, StringComparison.OrdinalIgnoreCase))
+                        || Directory.GetDirectories(d).Any(sd => string.Equals(Path.GetFileName(sd), item.Name, StringComparison.OrdinalIgnoreCase)));
+                    if (existsInLpOnly)
                     {
                         try { File.Delete(item.FullPath); } catch { }
                     }
@@ -666,7 +713,7 @@ namespace DewDock.UI
 
                 _hiddenApps.Add(item.Name);
                 _newApps.Remove(item.Name);
-                RemoveAppFromAllGroups(item.Name);
+                if (removeFromGroups) RemoveAppFromAllGroups(item.Name);
 
                 _archiveOrder.RemoveAll(x => string.Equals(x, item.Name, StringComparison.OrdinalIgnoreCase));
                 int idx = -1;
@@ -762,10 +809,8 @@ namespace DewDock.UI
             var target = _groups.FirstOrDefault(x => string.Equals(x.Name, targetGroupName, StringComparison.OrdinalIgnoreCase));
             if (target == null) return;
 
-            // If dragged from Archive Box and not yet in Common/Dock, promote shortcut into custom_apps so it stays launchable & synced
-            if (promoteSourceIfArchive != null && !_allDiscoveredApps.Any(a => string.Equals(a.Name, appName, StringComparison.OrdinalIgnoreCase)))
-                PromoteArchiveItemToDock(promoteSourceIfArchive);
-
+            // Keep Launchpad-only / Archive apps strictly off the Dock when assigned to a custom group!
+            // (GetAllKnownAppsLookup() resolves them directly from launchpad_apps / archive_apps / _hiddenApps.)
             foreach (var g in _groups) g.Apps.RemoveAll(x => string.Equals(x, appName, StringComparison.OrdinalIgnoreCase));
             int idx = -1;
             if (!string.IsNullOrEmpty(insertBeforeApp))
@@ -932,13 +977,14 @@ namespace DewDock.UI
             Grid.SetRow(_tooltipCanvas, 0);
             root.Children.Add(_tooltipCanvas);
 
-            _outerShell = new Border { CornerRadius = new CornerRadius(22), Padding = new Thickness(10, 8, 10, 2), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, AllowDrop = true };
+            _outerShell = new Border { CornerRadius = new CornerRadius(22), Padding = new Thickness(10, 2, 10, 2), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, AllowDrop = true };
             ApplyBackdropStyle();
 
             var dockRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
             _leftPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
             dockRow.Children.Add(_leftPanel);
-            dockRow.Children.Add(CreateVerticalDivider());
+            _divLeft = CreateVerticalDivider();
+            dockRow.Children.Add(_divLeft);
 
             _btnLeft = CreateScrollArrow("‹", -1);
             dockRow.Children.Add(_btnLeft);
@@ -956,7 +1002,8 @@ namespace DewDock.UI
             _btnRight = CreateScrollArrow("›", +1);
             dockRow.Children.Add(_btnRight);
 
-            dockRow.Children.Add(CreateVerticalDivider());
+            _divRight = CreateVerticalDivider();
+            dockRow.Children.Add(_divRight);
             _rightPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
             dockRow.Children.Add(_rightPanel);
 
@@ -1097,12 +1144,14 @@ namespace DewDock.UI
             }
         }
 
-        private UIElement CreateVerticalDivider()
+        private double IconTopPad { get { return Math.Ceiling(Config.IconSize * 0.24) + 10.0; } }
+
+        private StackPanel CreateVerticalDivider()
         {
             double h = Config.IconSize * 0.72;
-            var stack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(7, 10, 7, 0) };
+            var stack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(7, IconTopPad + Math.Round(Config.IconSize * 0.14), 7, 0) };
             stack.Children.Add(new Rectangle { Width = 1.3, Height = h, Fill = new SolidColorBrush(Color.FromArgb(115, 255, 255, 255)), RadiusX = 0.6, RadiusY = 0.6 });
-            stack.Children.Add(new Rectangle { Width = 1.3, Height = h * 0.45, Margin = new Thickness(0, 6, 0, 0), Fill = new LinearGradientBrush(Color.FromArgb(55, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90) });
+            stack.Children.Add(new Rectangle { Width = 1.3, Height = h * 0.45, Margin = new Thickness(0, Math.Round(Config.IconSize * 0.16), 0, 0), Fill = new LinearGradientBrush(Color.FromArgb(55, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90) });
             return stack;
         }
 
@@ -1113,10 +1162,10 @@ namespace DewDock.UI
                 Content = new TextBlock
                 {
                     Text = glyph, FontFamily = new FontFamily("Segoe UI"), FontSize = 24, FontWeight = FontWeights.Light, Foreground = Brushes.White,
-                    VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, -4, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, -3, 0, 0),
                     Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 1, Opacity = 0.7, Color = Colors.Black }
                 },
-                Width = 24, Height = Config.IconSize + 10, Margin = new Thickness(1, 4, 1, 0), VerticalAlignment = VerticalAlignment.Top,
+                Width = 24, Height = Config.IconSize, Margin = new Thickness(1, IconTopPad, 1, 0), VerticalAlignment = VerticalAlignment.Top,
                 Background = Brushes.Transparent, BorderThickness = new Thickness(0), Cursor = Cursors.Hand, Opacity = 0.78, Focusable = false
             };
             var tpl = new ControlTemplate(typeof(Button));
@@ -1127,6 +1176,26 @@ namespace DewDock.UI
             btn.MouseLeave += (s, e) => btn.BeginAnimation(OpacityProperty, new DoubleAnimation(0.78, TimeSpan.FromMilliseconds(180)));
             btn.Click += (s, e) => ScrollTargetBy(dir * 4 * ItemSlotWidth);
             return btn;
+        }
+
+        private void UpdateDockChromeGeometry()
+        {
+            double topPad = IconTopPad;
+            double sz = Config.IconSize;
+            Action<StackPanel> syncDiv = (div) =>
+            {
+                if (div == null || div.Children.Count < 2) return;
+                double h = sz * 0.72;
+                div.Margin = new Thickness(7, topPad + Math.Round(sz * 0.14), 7, 0);
+                var r1 = div.Children[0] as Rectangle;
+                var r2 = div.Children[1] as Rectangle;
+                if (r1 != null) r1.Height = h;
+                if (r2 != null) { r2.Height = h * 0.45; r2.Margin = new Thickness(0, Math.Round(sz * 0.16), 0, 0); }
+            };
+            syncDiv(_divLeft);
+            syncDiv(_divRight);
+            if (_btnLeft != null) { _btnLeft.Height = sz; _btnLeft.Margin = new Thickness(1, topPad, 1, 0); }
+            if (_btnRight != null) { _btnRight.Height = sz; _btnRight.Margin = new Thickness(1, topPad, 1, 0); }
         }
 
         private double ItemSlotWidth { get { return Config.IconSize + 14.0; } }
@@ -1178,6 +1247,7 @@ namespace DewDock.UI
             }
             else _scroller.OpacityMask = null;
 
+            UpdateDockChromeGeometry();
             PositionWindow();
             if (preserveScroll)
             {
@@ -1285,13 +1355,15 @@ namespace DewDock.UI
         {
             double sz = Config.IconSize;
             double reflH = Math.Round(sz * 0.56);
+            double topPad = IconTopPad;
 
-            var slot = new Grid { Width = ItemSlotWidth, Height = sz + reflH + 14, Background = Brushes.Transparent, Cursor = Cursors.Hand, ClipToBounds = false, AllowDrop = isScrollableApp };
-            var stack = new StackPanel { Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 8, 0, 0) };
+            var slot = new Grid { Width = ItemSlotWidth, Height = topPad + sz + reflH + 8, Background = Brushes.Transparent, Cursor = Cursors.Hand, ClipToBounds = false, AllowDrop = isScrollableApp };
+            var stack = new StackPanel { Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, topPad, 0, 0) };
 
             var iconScale = new ScaleTransform(1.0, 1.0);
             var iconShift = new TranslateTransform(0, 0);
             var iconGroup = new TransformGroup(); iconGroup.Children.Add(iconScale); iconGroup.Children.Add(iconShift);
+            slot.Tag = Tuple.Create(iconScale, iconShift, item.Label);
 
             var mainImg = new Image
             {
@@ -1417,7 +1489,7 @@ namespace DewDock.UI
             sp.Children.Add(AppleTheme.MakeActionRow("★", "打开排序管理器...", "", () => { closePop(); OpenOrderManager(); }));
             sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
             sp.Children.Add(AppleTheme.MakeActionRow("✎", "重命名显示名称...", "", () => { closePop(); PromptRenameItem(item); }));
-            sp.Children.Add(AppleTheme.MakeActionRow("👁", "仅隐藏此图标", "", () => { closePop(); _hiddenApps.Add(item.Name); SaveLists(); PopulateItems(true); }));
+            sp.Children.Add(AppleTheme.MakeActionRow("👁", "仅在启动台显示（从 Dock 隐藏）", "", () => { closePop(); DemoteCommonItemToArchive(item, removeFromGroups: false); }));
             if (!string.IsNullOrEmpty(item.FullPath))
                 sp.Children.Add(AppleTheme.MakeActionRow("📂", "打开文件位置", "", () => { closePop(); try { Process.Start("explorer.exe", "/select,\"" + item.FullPath + "\""); } catch { } }));
 
@@ -1552,7 +1624,8 @@ namespace DewDock.UI
         private void PositionWindow()
         {
             UpdateLayout();
-            double totalH = 36 + (Config.IconSize + Math.Round(Config.IconSize * 0.56) + 24) + 22;
+            double slotH = IconTopPad + Config.IconSize + Math.Round(Config.IconSize * 0.56) + 8;
+            double totalH = 36 + (slotH + 8) + 22;
             double totalW = _scroller.Width + (4 * ItemSlotWidth) + 110;
             double sw = SystemParameters.PrimaryScreenWidth, sh = SystemParameters.PrimaryScreenHeight;
             Width = Math.Min(sw - 40, totalW); Height = totalH;
@@ -1670,6 +1743,74 @@ namespace DewDock.UI
             var finalBmp = new RenderTargetBitmap(1920, 1080, 96, 96, PixelFormats.Pbgra32);
             finalBmp.Render(dv);
             var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(finalBmp));
+            using (var fs = File.Create(outPngPath)) enc.Save(fs);
+        }
+
+        public void RenderHoverCheckPreview(string outPngPath)
+        {
+            // Render max-size (60px) Dock with active 1.18x + -6px hover enlargement inside _scroller to verify 0 top clipping!
+            Config.IconSize = 60;
+            Config.ShowBackdropPill = false;
+            PopulateItems(false);
+
+            Action<FrameworkElement> activateHover = (el) =>
+            {
+                if (el == null) return;
+                var tag = el.Tag as Tuple<ScaleTransform, TranslateTransform, string>;
+                if (tag != null)
+                {
+                    tag.Item1.ScaleX = 1.18;
+                    tag.Item1.ScaleY = 1.18;
+                    tag.Item2.Y = -6.0;
+                }
+            };
+
+            FrameworkElement hoveredScrollSlot = null;
+            if (_scrollPanel.Children.Count > 0)
+            {
+                int idx = Math.Min(3, _scrollPanel.Children.Count - 1);
+                hoveredScrollSlot = _scrollPanel.Children[idx] as FrameworkElement;
+                activateHover(hoveredScrollSlot);
+            }
+            if (_leftPanel.Children.Count > 0)
+                activateHover(_leftPanel.Children[0] as FrameworkElement);
+
+            var fe = (FrameworkElement)Content;
+            int dw = (int)Math.Ceiling(Width), dh = (int)Math.Ceiling(Height);
+            Content = null;
+            var host = new Grid
+            {
+                Width = dw + 40, Height = dh + 40,
+                Background = new LinearGradientBrush(Color.FromRgb(26, 46, 78), Color.FromRgb(58, 96, 62), 90)
+            };
+            var dockWrap = new Grid { Width = dw, Height = dh, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            dockWrap.Children.Add(fe);
+            host.Children.Add(dockWrap);
+            host.Measure(new Size(dw + 40, dh + 40));
+            host.Arrange(new Rect(0, 0, dw + 40, dh + 40));
+            host.UpdateLayout();
+            UpdateScrollIndicators();
+
+            if (hoveredScrollSlot != null)
+            {
+                var tag = hoveredScrollSlot.Tag as Tuple<ScaleTransform, TranslateTransform, string>;
+                if (tag != null)
+                {
+                    _tooltipText.Text = tag.Item3 + " (60px · 1.18x 悬停自检)";
+                    _tooltipBorder.Measure(new Size(double.PositiveInfinity, 36));
+                    double tipW = _tooltipBorder.DesiredSize.Width;
+                    double tipH = _tooltipBorder.DesiredSize.Height;
+                    Point center = hoveredScrollSlot.TranslatePoint(new Point(hoveredScrollSlot.ActualWidth / 2.0, 0), _tooltipCanvas);
+                    Canvas.SetLeft(_tooltipBorder, Math.Max(8, Math.Min(dw - tipW - 14, center.X - tipW / 2.0)));
+                    Canvas.SetTop(_tooltipBorder, Math.Max(0, 34 - tipH));
+                    _tooltipBorder.Opacity = 1.0;
+                }
+            }
+            host.UpdateLayout();
+
+            var rtb = new RenderTargetBitmap(dw + 40, dh + 40, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(host);
+            var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(rtb));
             using (var fs = File.Create(outPngPath)) enc.Save(fs);
         }
     }

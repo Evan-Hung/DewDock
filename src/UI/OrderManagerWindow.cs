@@ -88,15 +88,28 @@ namespace DewDock.UI
 
             // macOS Traffic-light Draggable Header
             var titleBar = new Grid { Margin = new Thickness(0, 0, 0, 12), Background = Brushes.Transparent };
-            titleBar.MouseLeftButtonDown += (s, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
 
             var lights = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
             var redDot = new Ellipse { Width = 12, Height = 12, Fill = AppleTheme.AppleRed, Margin = new Thickness(0, 0, 8, 0), Cursor = Cursors.Hand, ToolTip = "关闭窗口 (Esc)" };
+            redDot.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
             redDot.MouseLeftButtonUp += (s, e) => { Close(); e.Handled = true; };
             lights.Children.Add(redDot);
             lights.Children.Add(new Ellipse { Width = 12, Height = 12, Fill = new SolidColorBrush(Color.FromRgb(255, 214, 10)), Margin = new Thickness(0, 0, 8, 0), Opacity = 0.8 });
             lights.Children.Add(new Ellipse { Width = 12, Height = 12, Fill = AppleTheme.AppleGreen, Opacity = 0.8 });
             titleBar.Children.Add(lights);
+            titleBar.MouseLeftButtonDown += (s, e) =>
+            {
+                if (e.Handled || e.ChangedButton != MouseButton.Left || e.ButtonState != MouseButtonState.Pressed) return;
+                DependencyObject cur = e.OriginalSource as DependencyObject;
+                while (cur != null && cur != titleBar)
+                {
+                    if (cur == lights) return;
+                    cur = (cur is Visual || cur is System.Windows.Media.Media3D.Visual3D)
+                        ? VisualTreeHelper.GetParent(cur)
+                        : LogicalTreeHelper.GetParent(cur);
+                }
+                try { DragMove(); } catch { }
+            };
 
             titleBar.Children.Add(new TextBlock
             {
@@ -109,7 +122,7 @@ namespace DewDock.UI
 
             var tip = new TextBlock
             {
-                Text = "前 " + _firstPageCount + " 个勾选软件显示在首屏 · 鼠标直接上下拖拽排序或用右侧按钮 · 新安装软件自动标蓝 NEW 收录至此！",
+                Text = "前 " + _firstPageCount + " 个勾选软件显示在首屏 · 取消勾选即「仅在启动台显示（从 Dock 隐藏）」· 支持直接上下拖拽排序",
                 Foreground = AppleTheme.TextSecondary, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 12)
             };
             Grid.SetRow(tip, 1);
@@ -215,8 +228,8 @@ namespace DewDock.UI
                     Background = inFirstPage ? new SolidColorBrush(Color.FromArgb(48, 48, 209, 88)) : new SolidColorBrush(Color.FromArgb(36, 130, 140, 160)),
                     Child = new TextBlock
                     {
-                        Text = entry.Visible ? (inFirstPage ? string.Format("首屏 {0:D2}", visibleRank) : string.Format("#{0:D2}", visibleRank)) : "隐藏",
-                        FontSize = 10.5, Width = 38, TextAlignment = TextAlignment.Center,
+                        Text = entry.Visible ? (inFirstPage ? string.Format("首屏 {0:D2}", visibleRank) : string.Format("#{0:D2}", visibleRank)) : "仅启动台",
+                        FontSize = 10.5, Width = 46, TextAlignment = TextAlignment.Center,
                         Foreground = inFirstPage ? AppleTheme.AppleGreen : AppleTheme.TextSecondary
                     }
                 });

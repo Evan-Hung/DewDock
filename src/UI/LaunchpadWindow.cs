@@ -98,7 +98,6 @@ namespace DewDock.UI
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            header.MouseLeftButtonDown += (s, e) => { if (e.ButtonState == MouseButtonState.Pressed) { try { DragMove(); } catch { } } };
 
             // Brand + Count Badge (Left)
             var leftTitle = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -125,7 +124,7 @@ namespace DewDock.UI
             var searchGrid = new Grid();
             _searchPlaceholder = new TextBlock
             {
-                Text = "搜索全部软件、分组、收纳箱或文件夹...", FontSize = 12.2, Foreground = AppleTheme.TextSecondary,
+                Text = "搜索全部软件、分组、仅启动台或文件夹...", FontSize = 12.2, Foreground = AppleTheme.TextSecondary,
                 VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
             };
             _searchBox = new TextBox
@@ -140,6 +139,7 @@ namespace DewDock.UI
                 _searchPlaceholder.Visibility = string.IsNullOrEmpty(_searchQuery) ? Visibility.Visible : Visibility.Collapsed;
                 RebuildSections();
             };
+            searchBorder.MouseLeftButtonDown += (s, e) => { _searchBox.Focus(); e.Handled = true; };
             searchGrid.Children.Add(_searchPlaceholder);
             searchGrid.Children.Add(_searchBox);
             searchBorder.Child = searchGrid;
@@ -160,11 +160,8 @@ namespace DewDock.UI
             newGrpBtn.Margin = new Thickness(0, 0, 8, 0);
             rightBtns.Children.Add(newGrpBtn);
 
-            var addBtn = MakeMiniPillButton("+ 添加软件", () =>
-            {
-                SafeClose();
-                _dock.OpenCustomAppsFolder();
-            });
+            Border addBtn = null;
+            addBtn = MakeMiniPillButton("+ 添加软件 ▾", () => ShowAddSoftwareMenu(addBtn));
             addBtn.Margin = new Thickness(0, 0, 10, 0);
             rightBtns.Children.Add(addBtn);
 
@@ -177,10 +174,25 @@ namespace DewDock.UI
             };
             closeBtn.MouseEnter += (s, e) => { closeBtn.Background = AppleTheme.AppleRed; ((TextBlock)closeBtn.Child).Foreground = Brushes.White; };
             closeBtn.MouseLeave += (s, e) => { closeBtn.Background = new SolidColorBrush(Color.FromArgb(65, 160, 170, 185)); ((TextBlock)closeBtn.Child).Foreground = AppleTheme.TextPrimary; };
+            closeBtn.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
             closeBtn.MouseLeftButtonUp += (s, e) => { SafeClose(); e.Handled = true; };
             rightBtns.Children.Add(closeBtn);
             Grid.SetColumn(rightBtns, 2);
             header.Children.Add(rightBtns);
+
+            header.MouseLeftButtonDown += (s, e) =>
+            {
+                if (e.Handled || e.ChangedButton != MouseButton.Left || e.ButtonState != MouseButtonState.Pressed) return;
+                DependencyObject cur = e.OriginalSource as DependencyObject;
+                while (cur != null && cur != header)
+                {
+                    if (cur == rightBtns || cur == searchBorder) return;
+                    cur = (cur is Visual || cur is System.Windows.Media.Media3D.Visual3D)
+                        ? VisualTreeHelper.GetParent(cur)
+                        : LogicalTreeHelper.GetParent(cur);
+                }
+                try { DragMove(); } catch { }
+            };
 
             Grid.SetRow(header, 0);
             root.Children.Add(header);
@@ -190,7 +202,7 @@ namespace DewDock.UI
             tabRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             tabRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            _tabsContainer = new Border { Width = 520 };
+            _tabsContainer = new Border { Width = 544 };
             Grid.SetColumn(_tabsContainer, 0);
             tabRow.Children.Add(_tabsContainer);
 
@@ -241,8 +253,82 @@ namespace DewDock.UI
             };
             btn.MouseEnter += (s, e) => btn.Background = AppleTheme.HoverBg;
             btn.MouseLeave += (s, e) => btn.Background = normalBg;
+            btn.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
             btn.MouseLeftButtonUp += (s, e) => { if (onClick != null) onClick(); e.Handled = true; };
             return btn;
+        }
+
+        private void ShowAddSoftwareMenu(FrameworkElement anchor)
+        {
+            _suppressAutoClose = true;
+            var pop = new Window
+            {
+                WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
+                ShowInTaskbar = false, ResizeMode = ResizeMode.NoResize, Topmost = true,
+                SizeToContent = SizeToContent.WidthAndHeight
+            };
+            bool closed = false;
+            Action closePop = () =>
+            {
+                if (!closed)
+                {
+                    closed = true;
+                    try { pop.Close(); } catch { }
+                    _suppressAutoClose = false;
+                }
+            };
+
+            var card = new Border
+            {
+                Width = 304, CornerRadius = new CornerRadius(15), Background = AppleTheme.PanelBg,
+                BorderBrush = AppleTheme.BorderRim, BorderThickness = new Thickness(1),
+                Margin = new Thickness(12), Padding = new Thickness(6),
+                Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Opacity = 0.55, Color = Colors.Black }
+            };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock
+            {
+                Text = "选择添加软件的方式", FontFamily = AppleTheme.FontCN, FontSize = 11.5,
+                Foreground = AppleTheme.TextSecondary, Margin = new Thickness(10, 4, 10, 6)
+            });
+            sp.Children.Add(AppleTheme.MakeActionRow("⊞", "仅添加到启动台（不上 Dock）", "launchpad_apps", () =>
+            {
+                closePop(); SafeClose(); _dock.OpenLaunchpadAppsFolder();
+            }, accent: true));
+            sp.Children.Add(AppleTheme.MakeActionRow("⭐", "添加到 Dock 与启动台", "custom_apps", () =>
+            {
+                closePop(); SafeClose(); _dock.OpenCustomAppsFolder();
+            }));
+            sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
+            sp.Children.Add(AppleTheme.MakeActionRow("📦", "打开不常用软件收纳箱", "archive_apps", () =>
+            {
+                closePop(); SafeClose(); _dock.OpenArchiveAppsFolder();
+            }));
+
+            card.Child = sp;
+            pop.Content = card;
+            pop.Deactivated += (s, e) => closePop();
+            pop.KeyDown += (s, e) => { if (e.Key == Key.Escape) closePop(); };
+            pop.Show();
+
+            double targetLeft = Left + Width - pop.ActualWidth - 28;
+            double targetTop = Top + 66;
+            if (anchor != null && anchor.IsLoaded)
+            {
+                try
+                {
+                    Point pt = anchor.PointToScreen(new Point(anchor.ActualWidth, anchor.ActualHeight));
+                    PresentationSource src = PresentationSource.FromVisual(this);
+                    double dpiX = (src != null && src.CompositionTarget != null) ? src.CompositionTarget.TransformToDevice.M11 : 1.0;
+                    double dpiY = (src != null && src.CompositionTarget != null) ? src.CompositionTarget.TransformToDevice.M22 : 1.0;
+                    targetLeft = (pt.X / dpiX) - pop.ActualWidth + 14;
+                    targetTop = (pt.Y / dpiY) - 4;
+                }
+                catch { }
+            }
+            pop.Left = Math.Max(16, Math.Min(SystemParameters.PrimaryScreenWidth - pop.ActualWidth - 16, targetLeft));
+            pop.Top = Math.Max(20, Math.Min(SystemParameters.PrimaryScreenHeight - pop.ActualHeight - 20, targetTop));
+            pop.Activate();
         }
 
         public void RebuildSections()
@@ -266,7 +352,7 @@ namespace DewDock.UI
                 Tuple.Create("全部", "ALL"),
                 Tuple.Create("常用 (" + allCommon.Count + ")", "COMMON"),
                 Tuple.Create("分组 (" + groups.Count + ")", "GROUPS"),
-                Tuple.Create("收纳箱 (" + archiveApps.Count + ")", "ARCHIVE"),
+                Tuple.Create("仅启动台 (" + archiveApps.Count + ")", "ARCHIVE"),
                 Tuple.Create("文件夹 (" + desktopFolders.Count + ")", "FOLDER")
             }, _activeFilter, v => { _activeFilter = v; RebuildSections(); });
 
@@ -306,7 +392,7 @@ namespace DewDock.UI
                     AddCategorySection(
                         catId: "COMMON",
                         title: "常用软件 · 与 Dock 全量同步",
-                        subtitle: "首屏与后续全部页顺序 1:1 严格同步 · 拖拽任意图标即时同步到底部栏（收纳箱图标可直接拖进来升级）",
+                        subtitle: "首屏与后续全部页顺序 1:1 严格同步 · 拖到下方「仅启动台」区或右键即可从 Dock 隐藏",
                         dotColor: AppleTheme.AppleBlue,
                         items: filtered,
                         rightButtons: new[] { MakeMiniPillButton("排序列表...", () => { SafeClose(); _dock.OpenOrderManager(); }) },
@@ -370,31 +456,35 @@ namespace DewDock.UI
                         AddCategorySection(
                             catId: "GROUP:" + gName,
                             title: gName,
-                            subtitle: "自定义分组（" + grpItems.Count + " 个应用）· 可从任意分区直接拖入图标，组内拖动调序",
+                            subtitle: "自定义分组（" + grpItems.Count + " 个应用）· 支持常用与仅启动台软件混合归类，不强行上 Dock",
                             dotColor: new SolidColorBrush(palette[gi % palette.Length]),
                             items: filtered,
                             rightButtons: new[] { btnRename, btnDel },
-                            emptyHint: "分组内暂无软件：直接从「常用软件」或「收纳箱」把图标拖到这张卡片里即可归类！"
+                            emptyHint: "分组内暂无软件：直接从「常用软件」或「仅启动台」把图标拖到这张卡片里即可归类！"
                         );
                         visibleSections++;
                     }
                 }
             }
 
-            // --- Section 3: Archive Box (Infrequent Apps — drag UP to promote!) ---
+            // --- Section 3: Launchpad-Only & Archive Box (Stays OFF Dock — drag UP to promote!) ---
             if (_activeFilter == "ALL" || _activeFilter == "ARCHIVE")
             {
                 var filtered = archiveApps.Where(match).ToList();
                 if (filtered.Count > 0 || string.IsNullOrEmpty(q))
                 {
+                    var btnAddLp = MakeMiniPillButton("+ 仅添加到启动台", () => { SafeClose(); _dock.OpenLaunchpadAppsFolder(); }, accent: true);
+                    btnAddLp.Margin = new Thickness(0, 0, 6, 0);
+                    var btnOpenArch = MakeMiniPillButton("打开收纳箱", () => { SafeClose(); _dock.OpenArchiveAppsFolder(); });
+
                     AddCategorySection(
                         catId: "ARCHIVE",
-                        title: "不常用软件收纳箱",
-                        subtitle: "支持上下双向拖拽：把常用软件拖进来即可收起不占 Dock；拖回上方即刻升级进 Dock",
+                        title: "仅启动台显示 · 不常用收纳箱",
+                        subtitle: "仅在启动台显示、不占 Dock（放进 launchpad_apps 或直接拖入）· 右键可显示到 Dock",
                         dotColor: new SolidColorBrush(Color.FromRgb(255, 159, 10)),
                         items: filtered,
-                        rightButtons: new[] { MakeMiniPillButton("打开收纳箱", () => { SafeClose(); _dock.OpenArchiveAppsFolder(); }) },
-                        emptyHint: "收纳箱为空（把低频快捷方式放入 archive_apps，或在 data/config.ini 配置 ArchiveAppsDir）"
+                        rightButtons: new[] { btnAddLp, btnOpenArch },
+                        emptyHint: "暂无仅启动台软件：可把快捷方式放入 launchpad_apps（或 archive_apps）文件夹，或在 Dock 图标右键选「仅在启动台显示（从 Dock 隐藏）」"
                     );
                     visibleSections++;
                 }
@@ -464,6 +554,13 @@ namespace DewDock.UI
                 card.Drop += (s, e) =>
                 {
                     card.BorderBrush = baseBorder;
+                    if (catId == "ARCHIVE" && e.Data.GetDataPresent(DataFormats.FileDrop))
+                    {
+                        var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                        if (_dock.ImportFilesToLaunchpadOnly(files)) RebuildSections();
+                        e.Handled = true;
+                        return;
+                    }
                     if (!CanDropAppOnCard(e, catId)) return;
                     string srcCat = e.Data.GetData("DewLP_Cat") as string;
                     string srcName = e.Data.GetData("DewLP_Name") as string;
@@ -473,19 +570,23 @@ namespace DewDock.UI
                     if (catId == "COMMON")
                     {
                         if (srcCat == "ARCHIVE") _dock.PromoteArchiveItemToDock(srcItem);
-                        else if (srcCat != null && srcCat.StartsWith("GROUP:")) _dock.RemoveAppFromAllGroups(srcName);
+                        else if (srcCat != null && srcCat.StartsWith("GROUP:"))
+                        {
+                            if (!_dock.IsShownOnDock(srcName)) _dock.PromoteArchiveItemToDock(srcItem);
+                            _dock.RemoveAppFromAllGroups(srcName);
+                        }
                         else if (srcCat == "NEW") _dock.ClearNewAppFlag(srcName);
                         RebuildSections();
                     }
                     else if (catId == "ARCHIVE")
                     {
-                        _dock.DemoteCommonItemToArchive(srcItem);
+                        _dock.DemoteCommonItemToArchive(srcItem, removeFromGroups: (srcCat != null && srcCat.StartsWith("GROUP:")));
                         RebuildSections();
                     }
                     else if (catId.StartsWith("GROUP:"))
                     {
                         string targetGrp = catId.Substring(6);
-                        _dock.AssignAppToGroup(srcName, targetGrp, (srcCat == "ARCHIVE") ? srcItem : null);
+                        _dock.AssignAppToGroup(srcName, targetGrp);
                         RebuildSections();
                     }
                     e.Handled = true;
@@ -499,12 +600,17 @@ namespace DewDock.UI
             hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var titleStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            titleStack.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = dotColor, Margin = new Thickness(0, 1, 8, 0) });
-            titleStack.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary, VerticalAlignment = VerticalAlignment.Center });
-            titleStack.Children.Add(new TextBlock { Text = "  " + subtitle, FontSize = 11.2, Foreground = AppleTheme.TextSecondary, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
-            Grid.SetColumn(titleStack, 0);
-            hdr.Children.Add(titleStack);
+            var titleRow = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var dotEl = new Ellipse { Width = 8, Height = 8, Fill = dotColor, Margin = new Thickness(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            var ttlEl = new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary, VerticalAlignment = VerticalAlignment.Center };
+            var subEl = new TextBlock { Text = "  " + subtitle, FontSize = 11.2, Foreground = AppleTheme.TextSecondary, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+            Grid.SetColumn(dotEl, 0); Grid.SetColumn(ttlEl, 1); Grid.SetColumn(subEl, 2);
+            titleRow.Children.Add(dotEl); titleRow.Children.Add(ttlEl); titleRow.Children.Add(subEl);
+            Grid.SetColumn(titleRow, 0);
+            hdr.Children.Add(titleRow);
 
             if (rightButtons != null && rightButtons.Length > 0)
             {
@@ -531,7 +637,8 @@ namespace DewDock.UI
                 {
                     bool isDockFirstPage = (catId == "COMMON" && allowDrag && i < _dock.Config.VisibleCount);
                     bool isNew = (catId == "NEW") || (catId == "COMMON" && _dock.IsNewApp(items[i].Name));
-                    wrap.Children.Add(CreateTile(catId, items[i], isDockFirstPage, isNew, allowDrag));
+                    bool isLaunchpadOnlyBadge = catId.StartsWith("GROUP:") && !_dock.IsShownOnDock(items[i].Name);
+                    wrap.Children.Add(CreateTile(catId, items[i], isDockFirstPage, isNew, isLaunchpadOnlyBadge, allowDrag));
                 }
                 sp.Children.Add(wrap);
             }
@@ -542,13 +649,14 @@ namespace DewDock.UI
 
         private static bool CanDropAppOnCard(DragEventArgs e, string targetCat)
         {
+            if (targetCat == "ARCHIVE" && e.Data.GetDataPresent(DataFormats.FileDrop)) return true;
             if (!e.Data.GetDataPresent("DewLP_Cat")) return false;
             string srcCat = e.Data.GetData("DewLP_Cat") as string;
             if (string.IsNullOrEmpty(srcCat) || srcCat == "FOLDER") return false;
             return !string.Equals(srcCat, targetCat, StringComparison.OrdinalIgnoreCase);
         }
 
-        private UIElement CreateTile(string catId, DockItemData item, bool isDockFirstPage, bool isNew, bool allowDrag)
+        private UIElement CreateTile(string catId, DockItemData item, bool isDockFirstPage, bool isNew, bool isLaunchpadOnlyBadge, bool allowDrag)
         {
             var tileBg = new Border
             {
@@ -624,6 +732,22 @@ namespace DewDock.UI
                     Child = new TextBlock { Text = "NEW", FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White }
                 };
                 rootGrid.Children.Add(nb);
+            }
+            else if (isLaunchpadOnlyBadge)
+            {
+                var lb = new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Background = new SolidColorBrush(AppleTheme.IsLight ? Color.FromArgb(34, 255, 149, 0) : Color.FromArgb(60, 255, 159, 10)),
+                    Padding = new Thickness(5, 1, 5, 1), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 5, 6, 0), IsHitTestVisible = false,
+                    Child = new TextBlock
+                    {
+                        Text = "仅启动台", FontSize = 8.4, FontWeight = FontWeights.SemiBold,
+                        Foreground = AppleTheme.IsLight ? new SolidColorBrush(Color.FromRgb(185, 102, 0)) : new SolidColorBrush(Color.FromRgb(255, 200, 105))
+                    }
+                };
+                rootGrid.Children.Add(lb);
             }
             else if (isDockFirstPage)
             {
@@ -747,12 +871,10 @@ namespace DewDock.UI
 
                     if (shiftMerge && !catId.StartsWith("GROUP:"))
                     {
-                        // iPhone-style stack-to-create-folder!
+                        // iPhone-style stack-to-create-folder (preserves Dock vs Launchpad-only visibility!)
                         string newGrp = PromptGroupName("叠放新建软件分组", "", srcName + " + " + item.Name);
                         if (!string.IsNullOrWhiteSpace(newGrp))
                         {
-                            if (srcCat == "ARCHIVE") _dock.PromoteArchiveItemToDock(srcItem);
-                            if (catId == "ARCHIVE") _dock.PromoteArchiveItemToDock(item);
                             _dock.CreateGroup(newGrp, new[] { item.Name, srcName });
                             RebuildSections();
                         }
@@ -775,7 +897,11 @@ namespace DewDock.UI
                     // Cross-category drop onto specific tile!
                     if (catId == "COMMON")
                     {
-                        if (srcCat == "ARCHIVE") _dock.PromoteArchiveItemToDock(srcItem, insertBeforeApp: item.Name);
+                        if (srcCat == "ARCHIVE" || !_dock.IsShownOnDock(srcName))
+                        {
+                            if (srcCat != null && srcCat.StartsWith("GROUP:")) _dock.RemoveAppFromAllGroups(srcName);
+                            _dock.PromoteArchiveItemToDock(srcItem, insertBeforeApp: item.Name);
+                        }
                         else
                         {
                             if (srcCat != null && srcCat.StartsWith("GROUP:")) _dock.RemoveAppFromAllGroups(srcName);
@@ -786,13 +912,13 @@ namespace DewDock.UI
                     }
                     else if (catId == "ARCHIVE")
                     {
-                        _dock.DemoteCommonItemToArchive(srcItem, insertBeforeApp: item.Name);
+                        _dock.DemoteCommonItemToArchive(srcItem, insertBeforeApp: item.Name, removeFromGroups: (srcCat != null && srcCat.StartsWith("GROUP:")));
                         RebuildSections();
                     }
                     else if (catId.StartsWith("GROUP:"))
                     {
                         string targetGrp = catId.Substring(6);
-                        _dock.AssignAppToGroup(srcName, targetGrp, (srcCat == "ARCHIVE") ? srcItem : null, insertBeforeApp: item.Name);
+                        _dock.AssignAppToGroup(srcName, targetGrp, null, insertBeforeApp: item.Name);
                         RebuildSections();
                     }
                     e.Handled = true;
@@ -926,6 +1052,7 @@ namespace DewDock.UI
             hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             hdr.Children.Add(new TextBlock { Text = item.Label, FontFamily = AppleTheme.FontCN, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
             var xBtn = new TextBlock { Text = "✕", FontSize = 11, Foreground = AppleTheme.TextSecondary, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            xBtn.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
             xBtn.MouseLeftButtonUp += (s, e) => closePop();
             Grid.SetColumn(xBtn, 1); hdr.Children.Add(xBtn);
             sp.Children.Add(hdr);
@@ -961,7 +1088,9 @@ namespace DewDock.UI
 
             if (catId != "FOLDER")
             {
-                // Group assignment shortcuts!
+                bool onDock = _dock.IsShownOnDock(item.Name);
+
+                // Group assignment shortcuts (works for BOTH Dock and Launchpad-only apps!)
                 var groups = _dock.GetLaunchpadGroups();
                 foreach (var g in groups.Take(5))
                 {
@@ -970,17 +1099,16 @@ namespace DewDock.UI
                     sp.Children.Add(AppleTheme.MakeActionRow("🏷", "归入分组：" + gName, "", () =>
                     {
                         closePop();
-                        _dock.AssignAppToGroup(item.Name, gName, (catId == "ARCHIVE") ? item : null);
+                        _dock.AssignAppToGroup(item.Name, gName);
                         RebuildSections();
                     }));
                 }
                 sp.Children.Add(AppleTheme.MakeActionRow("＋", "归入新建分组...", "", () =>
                 {
                     closePop();
-                    string newGrp = PromptGroupName("新建分组并放入「" + item.Name + "」", "", null);
+                    string newGrp = PromptGroupName("新建分组并放入「" + item.Label + "」", "", null);
                     if (!string.IsNullOrWhiteSpace(newGrp))
                     {
-                        if (catId == "ARCHIVE") _dock.PromoteArchiveItemToDock(item);
                         _dock.CreateGroup(newGrp, new[] { item.Name });
                         RebuildSections();
                     }
@@ -988,7 +1116,7 @@ namespace DewDock.UI
 
                 if (catId.StartsWith("GROUP:"))
                 {
-                    sp.Children.Add(AppleTheme.MakeActionRow("↩", "移出此分组（回到常用）", "", () =>
+                    sp.Children.Add(AppleTheme.MakeActionRow("↩", onDock ? "移出此分组（保留在常用）" : "移出此分组（保留在仅启动台区）", "", () =>
                     {
                         closePop();
                         _dock.RemoveAppFromAllGroups(item.Name);
@@ -996,21 +1124,21 @@ namespace DewDock.UI
                     }));
                 }
 
-                if (catId == "ARCHIVE")
+                if (!onDock)
                 {
-                    sp.Children.Add(AppleTheme.MakeActionRow("⬆", "升级到常用软件 (Dock)", "", () =>
+                    sp.Children.Add(AppleTheme.MakeActionRow("⬆", "显示到 Dock 栏", "", () =>
                     {
                         closePop();
                         _dock.PromoteArchiveItemToDock(item);
                         RebuildSections();
                     }, accent: true));
                 }
-                else if (catId == "COMMON" || catId == "NEW")
+                else
                 {
-                    sp.Children.Add(AppleTheme.MakeActionRow("⬇", "收入不常用软件收纳箱", "", () =>
+                    sp.Children.Add(AppleTheme.MakeActionRow("⬇", "仅在启动台显示（从 Dock 隐藏）", "", () =>
                     {
                         closePop();
-                        _dock.DemoteCommonItemToArchive(item);
+                        _dock.DemoteCommonItemToArchive(item, removeFromGroups: false);
                         RebuildSections();
                     }));
                 }
