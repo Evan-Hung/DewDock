@@ -372,6 +372,7 @@ namespace DewDock.UI
         public void SetFrequentOnly(bool v) { Config.FrequentOnly = v; SaveConfigPublic(); PopulateItems(false); }
         public void SetBackdropPill(bool v) { Config.ShowBackdropPill = v; SaveConfigPublic(); ApplyBackdropStyle(); }
         public void SetScrollBarSensitivity(double v, bool saveNow = true) { Config.ScrollBarSensitivity = Math.Max(0.25, Math.Min(2.50, Math.Round(v, 2))); if (saveNow) SaveConfigPublic(); }
+        public void SetFocusRunningApp(bool v) { Config.FocusRunningApp = v; SaveConfigPublic(); }
         public void SetLightTheme(bool isLight) { AppleTheme.IsLight = isLight; Config.Theme = isLight ? "Light" : "Dark"; SaveConfigPublic(); }
         public void ToggleDesktopIcons() { NativeWin32.SetDesktopIconsHidden(!NativeWin32.AreDesktopIconsHidden()); }
         public bool IsAutoStartEnabled() { return NativeWin32.IsAutoStartEnabled(); }
@@ -388,6 +389,13 @@ namespace DewDock.UI
         public void SetClockWeight(string w) { Config.ClockWeight = w; SaveConfigPublic(); if (_clockWindow != null) _clockWindow.ApplySettings(); }
         public void SetClockLocale(string loc) { Config.ClockDateLocale = loc; SaveConfigPublic(); if (_clockWindow != null) _clockWindow.ApplySettings(); }
         public void SetClockLocked(bool locked) { Config.ClockLocked = locked; SaveConfigPublic(); if (_clockWindow != null) _clockWindow.ApplyClickThrough(); }
+        public void ResetClockPosition()
+        {
+            Config.ClockCenterXPercent = 0.500;
+            Config.ClockTopPercent = 0.150;
+            SaveConfigPublic();
+            if (_clockWindow != null) _clockWindow.ApplySettings();
+        }
 
         public void ToggleDockVisibilityOnly()
         {
@@ -953,7 +961,7 @@ namespace DewDock.UI
             return changed;
         }
 
-        public void LaunchExternalItem(DockItemData item, bool asAdmin = false) { LaunchItem(item, asAdmin); }
+        public void LaunchExternalItem(DockItemData item, bool asAdmin = false, bool forceNewInstance = false) { LaunchItem(item, asAdmin, forceNewInstance); }
 
         private void BuildUI()
         {
@@ -1380,11 +1388,15 @@ namespace DewDock.UI
             {
                 Source = item.Icon, Width = sz, Height = sz, Stretch = Stretch.Uniform,
                 RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = reflGroup, IsHitTestVisible = false,
-                Opacity = Config.ReflectionOpacity, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -(sz - reflH), 0, 0)
+                Opacity = Config.ReflectionOpacity
             };
             RenderOptions.SetBitmapScalingMode(reflImg, BitmapScalingMode.HighQuality);
+            Canvas.SetLeft(reflImg, 0);
+            Canvas.SetTop(reflImg, 0);
 
-            var reflClip = new Grid
+            // Use Canvas (not Grid!) so WPF does NOT impose a pre-transform LayoutClip at reflH,
+            // ensuring ScaleTransform(1, -1) mirrors the exact BOTTOM edge of the icon downward!
+            var reflClip = new Canvas
             {
                 Width = sz, Height = reflH, Margin = new Thickness(0, 1, 0, 0), ClipToBounds = true, IsHitTestVisible = false,
                 OpacityMask = new LinearGradientBrush
@@ -1457,7 +1469,8 @@ namespace DewDock.UI
                 _draggingAppName = null;
                 iconShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-2.0, -6.0, TimeSpan.FromMilliseconds(120)));
                 bool asAdmin = (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == (ModifierKeys.Control | ModifierKeys.Shift);
-                LaunchItem(item, asAdmin);
+                bool forceNew = !asAdmin && ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift);
+                LaunchItem(item, asAdmin, forceNew);
                 e.Handled = true;
             };
             return slot;
@@ -1480,8 +1493,9 @@ namespace DewDock.UI
             Grid.SetColumn(xBtn, 1); hdr.Children.Add(xBtn);
             sp.Children.Add(hdr);
             sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 0, 6, 4) });
-            sp.Children.Add(AppleTheme.MakeActionRow("▶", "打开应用", "", () => { closePop(); LaunchItem(item, false); }));
-            sp.Children.Add(AppleTheme.MakeActionRow("🛡", "以管理员身份运行", "Ctrl+Shift", () => { closePop(); LaunchItem(item, true); }, accent: true));
+            sp.Children.Add(AppleTheme.MakeActionRow("▶", Config.FocusRunningApp ? "打开 / 切回窗口" : "打开应用", "", () => { closePop(); LaunchItem(item, false, false); }));
+            sp.Children.Add(AppleTheme.MakeActionRow("＋", "新开窗口 / 新实例", "Shift", () => { closePop(); LaunchItem(item, false, true); }));
+            sp.Children.Add(AppleTheme.MakeActionRow("🛡", "以管理员身份运行", "Ctrl+Shift", () => { closePop(); LaunchItem(item, true, true); }, accent: true));
             sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
             sp.Children.Add(AppleTheme.MakeActionRow("⤒", "置顶到第 1 位", "", () => { closePop(); MoveAppToTop(item.Name); }));
             sp.Children.Add(AppleTheme.MakeActionRow("←", "向左移一位", "", () => { closePop(); MoveVisibleAppBy(item.Name, -1); }));
@@ -1633,14 +1647,28 @@ namespace DewDock.UI
             Top = Math.Max(36, Math.Min(sh - Height - 8, sh - Height - Config.BottomOffset));
         }
 
-        private void LaunchItem(DockItemData item, bool asAdmin = false)
+        private void LaunchItem(DockItemData item, bool asAdmin = false, bool forceNewInstance = false)
         {
             try
             {
                 if (item.SpecialAction == "SETTINGS") { ToggleControlCenter(); return; }
                 if (item.SpecialAction == "LAUNCHPAD") { ToggleLaunchpad(); return; }
-                if (item.SpecialAction == "EXPLORER") { Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true }); return; }
-                if (item.SpecialAction == "TASKMGR") { Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true, Verb = asAdmin ? "runas" : "" }); return; }
+                if (item.SpecialAction == "EXPLORER")
+                {
+                    if (Config.FocusRunningApp && !asAdmin && !forceNewInstance &&
+                        NativeWin32.TryFocusRunningApp(null, null, item.Name, matchExplorerWindow: true))
+                        return;
+                    Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
+                    return;
+                }
+                if (item.SpecialAction == "TASKMGR")
+                {
+                    if (Config.FocusRunningApp && !asAdmin && !forceNewInstance &&
+                        NativeWin32.TryFocusRunningApp(item.FullPath, null, item.Name))
+                        return;
+                    Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true, Verb = asAdmin ? "runas" : "" });
+                    return;
+                }
                 if (item.SpecialAction == "CUSTOM_DIR") { OpenCustomAppsFolder(); return; }
                 if (!string.IsNullOrEmpty(item.FullPath))
                 {
@@ -1659,29 +1687,39 @@ namespace DewDock.UI
                             targetPath = refreshed.FullPath;
                     }
 
+                    string runFile = targetPath;
+                    string runArgs = "";
+                    string runWorkDir = Path.GetDirectoryName(targetPath) ?? "";
+                    string ext = Path.GetExtension(targetPath).ToLowerInvariant();
+                    if (ext == ".lnk")
+                    {
+                        try
+                        {
+                            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                            dynamic sc = shell.CreateShortcut(targetPath);
+                            string resolved = sc.TargetPath as string;
+                            if (!string.IsNullOrEmpty(resolved))
+                            {
+                                runFile = resolved;
+                                runArgs = (sc.Arguments as string) ?? "";
+                                string wd = sc.WorkingDirectory as string;
+                                runWorkDir = (!string.IsNullOrEmpty(wd) && Directory.Exists(wd)) ? wd : (Path.GetDirectoryName(resolved) ?? runWorkDir);
+                            }
+                        }
+                        catch { }
+                    }
+
+                    // Focus existing visible/minimized app window if enabled (unless Shift/Admin forces new instance, or target is .url)
+                    if (Config.FocusRunningApp && !asAdmin && !forceNewInstance && ext != ".url")
+                    {
+                        if (NativeWin32.TryFocusRunningApp(runFile, runArgs, item.Name))
+                            return;
+                    }
+
                     if (asAdmin)
                     {
-                        string runFile = targetPath;
-                        string runArgs = "";
-                        string runWorkDir = Path.GetDirectoryName(targetPath) ?? "";
-                        if (string.Equals(Path.GetExtension(targetPath), ".lnk", StringComparison.OrdinalIgnoreCase))
-                        {
-                            try
-                            {
-                                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                                dynamic sc = shell.CreateShortcut(targetPath);
-                                string resolved = sc.TargetPath as string;
-                                if (!string.IsNullOrEmpty(resolved) && File.Exists(resolved))
-                                {
-                                    runFile = resolved;
-                                    runArgs = (sc.Arguments as string) ?? "";
-                                    string wd = sc.WorkingDirectory as string;
-                                    runWorkDir = (!string.IsNullOrEmpty(wd) && Directory.Exists(wd)) ? wd : (Path.GetDirectoryName(resolved) ?? "");
-                                }
-                            }
-                            catch { }
-                        }
-                        var psi = new ProcessStartInfo(runFile, runArgs)
+                        string adminFile = (!string.IsNullOrEmpty(runFile) && File.Exists(runFile)) ? runFile : targetPath;
+                        var psi = new ProcessStartInfo(adminFile, adminFile == runFile ? runArgs : "")
                         {
                             WorkingDirectory = runWorkDir,
                             UseShellExecute = true,
@@ -1733,9 +1771,10 @@ namespace DewDock.UI
             {
                 dc.DrawImage(wall, new Rect(0, 0, 1920, 1080));
                 double scale = 1920.0 / Math.Max(1280.0, SystemParameters.PrimaryScreenWidth);
-                // Draw built-in Bold Clock centered in upper sky
+                // Draw built-in Bold Clock at configured horizontal & vertical percentages
                 double pcw = cw * scale, pch = ch * scale;
-                dc.DrawImage(clkBmp, new Rect((1920.0 - pcw) / 2.0, 1080.0 * Config.ClockTopPercent, pcw, pch));
+                double clkLeft = Math.Max(8, Math.Min(1920.0 - pcw - 8, 1920.0 * Config.ClockCenterXPercent - pcw / 2.0));
+                dc.DrawImage(clkBmp, new Rect(clkLeft, 1080.0 * Config.ClockTopPercent, pcw, pch));
                 // Draw Raised Reflection Dock centered in lower meadow
                 double pdw = dw * scale, pdh = dh * scale;
                 dc.DrawImage(dockBmp, new Rect((1920.0 - pdw) / 2.0, 1080.0 - pdh - Config.BottomOffset * scale, pdw, pdh));

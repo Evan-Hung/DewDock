@@ -189,12 +189,16 @@ namespace DewDock.UI
             clkGrid.Children.Add(segWeight); clkGrid.Children.Add(segLang);
             cc.Children.Add(clkGrid);
             cc.Children.Add(MakeToggleRow("锁定时钟不可拖动（防误触）", _dock.Config.ClockLocked, v => _dock.SetClockLocked(v), topPad: 6));
+            cc.Children.Add(MakeDivider());
+            cc.Children.Add(AppleTheme.MakeActionRow("⌖", "时钟位置居中复位", "", () => _dock.ResetClockPosition()));
             cardClock.Child = cc;
             stack.Children.Add(cardClock);
 
-            // Card 3: General Apple Toggles (Drag / AutoStart / Frequent / Backdrop / Theme)
+            // Card 3: General Apple Toggles (Focus / Drag / AutoStart / Frequent / Backdrop / Theme)
             var card2 = MakeCard(padV: 6);
             var c2 = new StackPanel();
+            c2.Children.Add(MakeToggleRow("点击已运行软件切回窗口（Shift 多开）", _dock.Config.FocusRunningApp, v => _dock.SetFocusRunningApp(v)));
+            c2.Children.Add(MakeDivider());
             c2.Children.Add(MakeToggleRow("允许直接拖动整个 Dock 位置", _dock.Config.AllowFreeDrag, v => _dock.SetAllowFreeDrag(v)));
             c2.Children.Add(MakeDivider());
             c2.Children.Add(MakeToggleRow("开机自动启动 DewDock", _dock.IsAutoStartEnabled(), v => _dock.SetAutoStart(v)));

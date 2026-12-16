@@ -21,6 +21,7 @@ namespace DewDock.Core
 
         // Built-in Desktop Clock settings (zero Rainmeter dependency!)
         public bool ShowClock = true;
+        public double ClockCenterXPercent = 0.50; // 50% = horizontally centered on primary screen
         public double ClockTopPercent = 0.15;     // 15% from top of primary screen
         public double ClockFontSize = 92.0;       // 64 ~ 128
         public string ClockWeight = "Bold";       // "Light", "Regular", "Bold"
@@ -31,6 +32,7 @@ namespace DewDock.Core
         public string Theme = "Dark";
 
         // General behavior
+        public bool FocusRunningApp = true;       // true = click focuses existing window (Shift+Click opens new); false = always launch new
         public bool AutoHideTaskbar = true;
         public bool HideDesktopIcons = true;
         public bool IncludePublicDesktop = true;
@@ -62,12 +64,14 @@ namespace DewDock.Core
                         case "ReflectionOpacity": double.TryParse(v, out cfg.ReflectionOpacity); break;
                         case "ScrollBarSensitivity": double.TryParse(v, out cfg.ScrollBarSensitivity); break;
                         case "ShowClock": bool.TryParse(v, out cfg.ShowClock); break;
+                        case "ClockCenterXPercent": double.TryParse(v, out cfg.ClockCenterXPercent); break;
                         case "ClockTopPercent": double.TryParse(v, out cfg.ClockTopPercent); break;
                         case "ClockFontSize": double.TryParse(v, out cfg.ClockFontSize); break;
                         case "ClockWeight": cfg.ClockWeight = v; break;
                         case "ClockDateLocale": cfg.ClockDateLocale = v; break;
                         case "ClockLocked": bool.TryParse(v, out cfg.ClockLocked); break;
                         case "Theme": cfg.Theme = v; break;
+                        case "FocusRunningApp": bool.TryParse(v, out cfg.FocusRunningApp); break;
                         case "AutoHideTaskbar": bool.TryParse(v, out cfg.AutoHideTaskbar); break;
                         case "HideDesktopIcons": bool.TryParse(v, out cfg.HideDesktopIcons); break;
                         case "IncludePublicDesktop": bool.TryParse(v, out cfg.IncludePublicDesktop); break;
@@ -97,12 +101,14 @@ namespace DewDock.Core
                 sb.AppendLine("ReflectionOpacity=" + ReflectionOpacity);
                 sb.AppendLine("ScrollBarSensitivity=" + ScrollBarSensitivity.ToString("F2"));
                 sb.AppendLine("ShowClock=" + ShowClock);
+                sb.AppendLine("ClockCenterXPercent=" + ClockCenterXPercent.ToString("F3"));
                 sb.AppendLine("ClockTopPercent=" + ClockTopPercent.ToString("F3"));
                 sb.AppendLine("ClockFontSize=" + ClockFontSize);
                 sb.AppendLine("ClockWeight=" + ClockWeight);
                 sb.AppendLine("ClockDateLocale=" + ClockDateLocale);
                 sb.AppendLine("ClockLocked=" + ClockLocked);
                 sb.AppendLine("Theme=" + Theme);
+                sb.AppendLine("FocusRunningApp=" + FocusRunningApp);
                 sb.AppendLine("AutoHideTaskbar=" + AutoHideTaskbar);
                 sb.AppendLine("HideDesktopIcons=" + HideDesktopIcons);
                 sb.AppendLine("IncludePublicDesktop=" + IncludePublicDesktop);

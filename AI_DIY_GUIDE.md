@@ -58,12 +58,14 @@
 | `ReflectionOpacity` | `0.76` | 水面倒影透明度（`0.0` 关闭倒影 ~ `1.0` 最强倒影） |
 | `ScrollBarSensitivity` | `0.70` | 底部白色滚动条手拖灵敏度倍率（`0.25` 精细 ~ `2.50` 疾速） |
 | `ShowClock` | `true` | 是否显示内置桌面居中大时钟 |
-| `ClockTopPercent` | `0.150` | 时钟距离屏幕顶部的高度占比（默认 `15%`，为顶部灵动岛留出安全区） |
+| `ClockCenterXPercent` | `0.500` | 时钟中心水平位置占比（`0.500` 为水平居中，拖动后自动记忆） |
+| `ClockTopPercent` | `0.150` | 时钟距离屏幕顶部的高度占比（默认 `15%`，为顶部灵动岛留出安全区，拖动后自动记忆） |
 | `ClockFontSize` | `92` | 时钟数字字号（推荐 `64`–`128`） |
 | `ClockWeight` | `Bold` | 时钟字重：`Light`（极细） / `Regular`（常规） / `Bold`（加粗） |
 | `ClockDateLocale` | `EN` | 日期语言：`EN`（英文）或 `ZH`（中文，如 `2026年12月10日 星期四`） |
 | `ClockLocked` | `true` | `true` 锁定点击穿透防误拖；`false` 允许鼠标拖动微调时钟位置 |
 | `Theme` | `Dark` | 控制中心主题：`Dark`（深色磨砂）或 `Light`（浅色磨砂） |
+| `FocusRunningApp` | `true` | `true` 点击已运行图标优先切回/恢复已有窗口（`Shift+点击`强制多开）；`false` 每次点击均新开 |
 | `AutoHideTaskbar` | `true` | 启动极简模式时是否自动隐藏 Windows 任务栏 |
 | `HideDesktopIcons` | `true` | 启动极简模式时是否自动隐藏桌面原有杂乱图标 |
 | `IncludePublicDesktop` | `true` | 是否同时扫描系统公共桌面（`Public\Desktop`）的应用 |

@@ -100,8 +100,10 @@ namespace DewDock.UI
                     try
                     {
                         DragMove();
-                        double sh = SystemParameters.PrimaryScreenHeight;
-                        _cfg.ClockTopPercent = Math.Max(0.03, Math.Min(0.60, Top / sh));
+                        double sw = Math.Max(1.0, SystemParameters.PrimaryScreenWidth);
+                        double sh = Math.Max(1.0, SystemParameters.PrimaryScreenHeight);
+                        _cfg.ClockCenterXPercent = Math.Max(0.02, Math.Min(0.98, (Left + Width / 2.0) / sw));
+                        _cfg.ClockTopPercent = Math.Max(0.0, Math.Min(0.95, Top / sh));
                         if (_onPositionChanged != null) _onPositionChanged();
                         NativeWin32.PinWindowToDesktopBottom(new WindowInteropHelper(this).Handle);
                     }
@@ -140,10 +142,11 @@ namespace DewDock.UI
 
             double sw = SystemParameters.PrimaryScreenWidth;
             double sh = SystemParameters.PrimaryScreenHeight;
-            Width = Math.Min(sw - 40, Math.Max(520, _cfg.ClockFontSize * 7.2));
+            Width = Math.Min(sw - 40, Math.Max(360, _cfg.ClockFontSize * 4.5));
             Height = _cfg.ClockFontSize * 1.85 + 30;
-            Left = (sw - Width) / 2.0;
-            Top = Math.Max(20, sh * _cfg.ClockTopPercent);
+            double cx = sw * Math.Max(0.02, Math.Min(0.98, _cfg.ClockCenterXPercent));
+            Left = Math.Max(8, Math.Min(sw - Width - 8, cx - Width / 2.0));
+            Top = Math.Max(8, Math.Min(sh - Height - 8, sh * Math.Max(0.0, Math.Min(0.95, _cfg.ClockTopPercent))));
 
             UpdateClockText();
             ApplyClickThrough();

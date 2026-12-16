@@ -930,8 +930,9 @@ namespace DewDock.UI
                 if (_wasDragged) { _wasDragged = false; return; }
                 _dragCat = null; _dragName = null;
                 bool asAdmin = (catId != "FOLDER") && ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == (ModifierKeys.Control | ModifierKeys.Shift));
+                bool forceNew = (catId != "FOLDER") && !asAdmin && ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift);
                 SafeClose();
-                _dock.LaunchExternalItem(item, asAdmin);
+                _dock.LaunchExternalItem(item, asAdmin, forceNew);
                 e.Handled = true;
             };
 
@@ -1058,16 +1059,20 @@ namespace DewDock.UI
             sp.Children.Add(hdr);
             sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 0, 6, 4) });
 
-            sp.Children.Add(AppleTheme.MakeActionRow("▶", catId == "FOLDER" ? "打开文件夹" : "打开应用", "", () =>
+            sp.Children.Add(AppleTheme.MakeActionRow("▶", catId == "FOLDER" ? "打开文件夹" : (_dock.Config.FocusRunningApp ? "打开 / 切回窗口" : "打开应用"), "", () =>
             {
-                closePop(); SafeClose(); _dock.LaunchExternalItem(item, false);
+                closePop(); SafeClose(); _dock.LaunchExternalItem(item, false, false);
             }));
 
             if (catId != "FOLDER")
             {
+                sp.Children.Add(AppleTheme.MakeActionRow("＋", "新开窗口 / 新实例", "Shift", () =>
+                {
+                    closePop(); SafeClose(); _dock.LaunchExternalItem(item, false, true);
+                }));
                 sp.Children.Add(AppleTheme.MakeActionRow("🛡", "以管理员身份运行", "Ctrl+Shift", () =>
                 {
-                    closePop(); SafeClose(); _dock.LaunchExternalItem(item, true);
+                    closePop(); SafeClose(); _dock.LaunchExternalItem(item, true, true);
                 }, accent: true));
             }
 

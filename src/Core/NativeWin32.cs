@@ -97,6 +97,39 @@ namespace DewDock.Core
         public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
 
         [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool AllowSetForegroundWindow(int dwProcessId);
+
+        [DllImport("user32.dll")]
+        public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("kernel32.dll")]
+        public static extern uint GetCurrentThreadId();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        public static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("user32.dll")]
         public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 
         [DllImport("user32.dll")]
@@ -200,6 +233,259 @@ namespace DewDock.Core
             }, IntPtr.Zero);
 
             return _zenHiddenWindows.Count > 0;
+        }
+
+        private static string GetProcessExePath(uint pid)
+        {
+            IntPtr hProc = IntPtr.Zero;
+            try
+            {
+                hProc = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+                if (hProc != IntPtr.Zero)
+                {
+                    var sb = new StringBuilder(1024);
+                    int len = sb.Capacity;
+                    if (QueryFullProcessImageName(hProc, 0, sb, ref len) && len > 0)
+                        return sb.ToString();
+                }
+            }
+            catch { }
+            finally { if (hProc != IntPtr.Zero) CloseHandle(hProc); }
+            return null;
+        }
+
+        private static string ParseSquirrelProcessStart(string args)
+        {
+            if (string.IsNullOrWhiteSpace(args)) return null;
+            int idx = args.IndexOf("--processStart", StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) return null;
+            string rest = args.Substring(idx + 14).TrimStart();
+            if (string.IsNullOrEmpty(rest)) return null;
+            if (rest.StartsWith("\""))
+            {
+                int endQ = rest.IndexOf('"', 1);
+                return (endQ > 1) ? rest.Substring(1, endQ - 1) : rest.Trim('"');
+            }
+            int sp = rest.IndexOf(' ');
+            return (sp > 0) ? rest.Substring(0, sp) : rest;
+        }
+
+        private static bool BringWindowToFront(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+            try
+            {
+                if (IsIconic(hWnd)) ShowWindow(hWnd, SW_RESTORE);
+                AllowSetForegroundWindow(-1);
+
+                IntPtr fg = GetForegroundWindow();
+                if (fg == hWnd) return true;
+
+                uint dummy;
+                uint curTid = GetCurrentThreadId();
+                uint fgTid = (fg != IntPtr.Zero) ? GetWindowThreadProcessId(fg, out dummy) : 0;
+                uint tgtTid = GetWindowThreadProcessId(hWnd, out dummy);
+                bool attFg = false, attTgt = false;
+                try
+                {
+                    if (fgTid != 0 && fgTid != curTid) attFg = AttachThreadInput(curTid, fgTid, true);
+                    if (tgtTid != 0 && tgtTid != curTid && tgtTid != fgTid) attTgt = AttachThreadInput(curTid, tgtTid, true);
+                    BringWindowToTop(hWnd);
+                    SetForegroundWindow(hWnd);
+                }
+                finally
+                {
+                    if (attTgt) AttachThreadInput(curTid, tgtTid, false);
+                    if (attFg) AttachThreadInput(curTid, fgTid, false);
+                }
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static bool AreInRelatedAppFolder(string pathA, string pathB)
+        {
+            try
+            {
+                string dirA = (Path.GetDirectoryName(pathA) ?? "").TrimEnd('\\');
+                string dirB = (Path.GetDirectoryName(pathB) ?? "").TrimEnd('\\');
+                if (string.IsNullOrEmpty(dirA) || string.IsNullOrEmpty(dirB)) return false;
+                if (string.Equals(dirA, dirB, StringComparison.OrdinalIgnoreCase)) return true;
+                if (dirA.StartsWith(dirB + "\\", StringComparison.OrdinalIgnoreCase)) return true;
+                if (dirB.StartsWith(dirA + "\\", StringComparison.OrdinalIgnoreCase)) return true;
+                string parentA = Path.GetDirectoryName(dirA);
+                string parentB = Path.GetDirectoryName(dirB);
+                if (!string.IsNullOrEmpty(parentA) && string.Equals(parentA, parentB, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>
+        /// Searches for an existing visible/minimized top-level window matching the target app and brings it to front.
+        /// Returns true if an existing window was activated; returns false if the app is not open (or hidden in tray).
+        /// </summary>
+        public static bool TryFocusRunningApp(string resolvedExePath, string targetArgs, string appName, bool matchExplorerWindow = false)
+        {
+            uint myPid = (uint)Process.GetCurrentProcess().Id;
+
+            if (matchExplorerWindow)
+            {
+                IntPtr explorerHwnd = IntPtr.Zero;
+                EnumWindows((h, l) =>
+                {
+                    if (!IsWindowVisible(h)) return true;
+                    long ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
+                    if ((ex & WS_EX_TOOLWINDOW) != 0) return true;
+                    if (GetWindow(h, GW_OWNER) != IntPtr.Zero) return true;
+                    int cloaked = 0;
+                    try { DwmGetWindowAttribute(h, 14, out cloaked, 4); } catch { }
+                    if (cloaked != 0) return true;
+                    var clsSb = new StringBuilder(64);
+                    GetClassName(h, clsSb, 64);
+                    if (clsSb.ToString() == "CabinetWClass")
+                    {
+                        explorerHwnd = h;
+                        return false;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+                return (explorerHwnd != IntPtr.Zero) && BringWindowToFront(explorerHwnd);
+            }
+
+            string targetFull = "";
+            string targetExeFile = "";
+            bool isLauncherStub = false;
+            var candidateProcNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (!string.IsNullOrWhiteSpace(resolvedExePath))
+            {
+                targetFull = resolvedExePath.Trim().Trim('"');
+                targetExeFile = Path.GetFileName(targetFull) ?? "";
+                string procNoExt = Path.GetFileNameWithoutExtension(targetFull) ?? "";
+
+                if (string.Equals(targetExeFile, "Update.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    string squirrelExe = ParseSquirrelProcessStart(targetArgs);
+                    if (!string.IsNullOrEmpty(squirrelExe))
+                    {
+                        targetExeFile = Path.GetFileName(squirrelExe);
+                        procNoExt = Path.GetFileNameWithoutExtension(squirrelExe);
+                        targetFull = ""; // Squirrel runs from versioned app-x.y.z subfolder
+                        isLauncherStub = true;
+                    }
+                }
+                else if (string.Equals(targetExeFile, "explorer.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Shell/UWP shortcut via explorer.exe: never match generic File Explorer windows
+                    targetFull = "";
+                    targetExeFile = "";
+                    procNoExt = "";
+                }
+
+                if (!string.IsNullOrEmpty(procNoExt))
+                {
+                    candidateProcNames.Add(procNoExt);
+                    if (procNoExt.EndsWith("Launcher", StringComparison.OrdinalIgnoreCase) && procNoExt.Length > 8)
+                    {
+                        candidateProcNames.Add(procNoExt.Substring(0, procNoExt.Length - 8));
+                        isLauncherStub = true;
+                    }
+                }
+            }
+
+            bool hasRealTargetFile = !string.IsNullOrEmpty(targetFull) && File.Exists(targetFull);
+            IntPtr exactPathMatch = IntPtr.Zero;
+            IntPtr procNameMatch = IntPtr.Zero;
+            IntPtr uwpMatch = IntPtr.Zero;
+
+            EnumWindows((h, l) =>
+            {
+                if (!IsWindowVisible(h)) return true;
+
+                uint pid;
+                GetWindowThreadProcessId(h, out pid);
+                if (pid == myPid) return true;
+
+                long ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
+                if ((ex & WS_EX_TOOLWINDOW) != 0) return true;
+                if (GetWindow(h, GW_OWNER) != IntPtr.Zero) return true;
+
+                int cloaked = 0;
+                try { DwmGetWindowAttribute(h, 14, out cloaked, 4); } catch { }
+                if (cloaked != 0) return true;
+
+                var clsSb = new StringBuilder(64);
+                GetClassName(h, clsSb, 64);
+                string cls = clsSb.ToString();
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                    cls == "Shell_SecondaryTrayWnd" || cls == "NotifyIconOverflowWindow" ||
+                    cls == "TopLevelWindowForOverflowXamlIsland")
+                    return true;
+
+                var titleSb = new StringBuilder(256);
+                GetWindowText(h, titleSb, 256);
+                string title = titleSb.ToString();
+                if (string.IsNullOrWhiteSpace(title)) return true;
+
+                string procPath = GetProcessExePath(pid);
+                string procName = !string.IsNullOrEmpty(procPath) ? Path.GetFileNameWithoutExtension(procPath) : "";
+                if (string.IsNullOrEmpty(procName))
+                {
+                    try { using (var p = Process.GetProcessById((int)pid)) procName = p.ProcessName ?? ""; }
+                    catch { }
+                }
+
+                // Priority 1: Exact full executable path match (distinguishes side-by-side versions!)
+                if (exactPathMatch == IntPtr.Zero && !string.IsNullOrEmpty(targetFull) && !string.IsNullOrEmpty(procPath) &&
+                    string.Equals(procPath, targetFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    exactPathMatch = h;
+                    return false; // Highest-Z-order exact match found!
+                }
+
+                // Priority 2: Executable / process name match (safe for shims, Squirrel, launchers)
+                if (procNameMatch == IntPtr.Zero && !string.IsNullOrEmpty(procName) && candidateProcNames.Contains(procName))
+                {
+                    bool allowNameMatch = !hasRealTargetFile || string.IsNullOrEmpty(procPath) || isLauncherStub || AreInRelatedAppFolder(procPath, targetFull);
+                    if (allowNameMatch) procNameMatch = h;
+                }
+
+                // Priority 3: UWP / MSIX apps hosted inside ApplicationFrameWindow
+                if (uwpMatch == IntPtr.Zero && cls == "ApplicationFrameWindow")
+                {
+                    bool childHit = false;
+                    if (candidateProcNames.Count > 0)
+                    {
+                        EnumChildWindows(h, (ch, cl) =>
+                        {
+                            uint cpid;
+                            GetWindowThreadProcessId(ch, out cpid);
+                            if (cpid != 0 && cpid != pid)
+                            {
+                                string cp = GetProcessExePath(cpid);
+                                string cnm = !string.IsNullOrEmpty(cp) ? Path.GetFileNameWithoutExtension(cp) : "";
+                                if (!string.IsNullOrEmpty(cnm) && candidateProcNames.Contains(cnm))
+                                {
+                                    childHit = true;
+                                    return false;
+                                }
+                            }
+                            return true;
+                        }, IntPtr.Zero);
+                    }
+                    if (childHit || (candidateProcNames.Count == 0 && !string.IsNullOrWhiteSpace(appName) &&
+                        title.IndexOf(appName.Trim(), StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        uwpMatch = h;
+                    }
+                }
+
+                return true;
+            }, IntPtr.Zero);
+
+            IntPtr winner = (exactPathMatch != IntPtr.Zero) ? exactPathMatch : ((procNameMatch != IntPtr.Zero) ? procNameMatch : uwpMatch);
+            return (winner != IntPtr.Zero) && BringWindowToFront(winner);
         }
 
         public static void PinWindowToDesktopBottom(IntPtr hwnd)
