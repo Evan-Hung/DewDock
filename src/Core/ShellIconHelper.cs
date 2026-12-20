@@ -393,19 +393,22 @@ namespace DewDock.Core
             return rtb;
         }
 
-        public static BitmapSource CreateSettingsToggleIcon()
+        public static BitmapSource CreateSettingsToggleIcon(string themeStyle = "Dark")
         {
             var dv = new DrawingVisual();
             using (var dc = dv.RenderOpen())
             {
-                var white = new SolidColorBrush(System.Windows.Media.Color.FromArgb(235, 255, 255, 255));
-                var dark = new SolidColorBrush(System.Windows.Media.Color.FromArgb(178, 22, 26, 34));
-                var border = new System.Windows.Media.Pen(new SolidColorBrush(System.Windows.Media.Color.FromArgb(95, 255, 255, 255)), 2.5);
-                dc.DrawRoundedRectangle(dark, border, new Rect(10, 10, 108, 108), 26, 26);
-                dc.DrawRoundedRectangle(white, null, new Rect(30, 38, 68, 16), 8, 8);
-                dc.DrawEllipse(new SolidColorBrush(System.Windows.Media.Color.FromRgb(40, 45, 55)), null, new System.Windows.Point(40, 46), 5.5, 5.5);
-                dc.DrawRoundedRectangle(white, null, new Rect(30, 74, 68, 16), 8, 8);
-                dc.DrawEllipse(new SolidColorBrush(System.Windows.Media.Color.FromRgb(40, 45, 55)), null, new System.Windows.Point(88, 82), 5.5, 5.5);
+                System.Windows.Media.Color topCol, botCol, borderCol, pillCol, knobCol;
+                GetThemeIconPalette(themeStyle, true, out topCol, out botCol, out borderCol, out pillCol, out knobCol);
+                var bg = new LinearGradientBrush(topCol, botCol, 90);
+                var border = new System.Windows.Media.Pen(new SolidColorBrush(borderCol), 2.5);
+                var pill = new SolidColorBrush(pillCol);
+                var knob = new SolidColorBrush(knobCol);
+                dc.DrawRoundedRectangle(bg, border, new Rect(10, 10, 108, 108), 26, 26);
+                dc.DrawRoundedRectangle(pill, null, new Rect(30, 38, 68, 16), 8, 8);
+                dc.DrawEllipse(knob, null, new System.Windows.Point(40, 46), 5.5, 5.5);
+                dc.DrawRoundedRectangle(pill, null, new Rect(30, 74, 68, 16), 8, 8);
+                dc.DrawEllipse(knob, null, new System.Windows.Point(88, 82), 5.5, 5.5);
             }
             var rtb = new RenderTargetBitmap(128, 128, 96, 96, PixelFormats.Pbgra32);
             rtb.Render(dv);
@@ -413,25 +416,90 @@ namespace DewDock.Core
             return rtb;
         }
 
-        public static BitmapSource CreateLaunchpadIcon()
+        public static BitmapSource CreateLaunchpadIcon(string themeStyle = "Dark")
         {
             var dv = new DrawingVisual();
             using (var dc = dv.RenderOpen())
             {
-                var bg = new LinearGradientBrush(
-                    System.Windows.Media.Color.FromArgb(228, 56, 72, 98),
-                    System.Windows.Media.Color.FromArgb(242, 28, 38, 54), 90);
-                var border = new System.Windows.Media.Pen(new SolidColorBrush(System.Windows.Media.Color.FromArgb(100, 255, 255, 255)), 2.5);
+                System.Windows.Media.Color topCol, botCol, borderCol, glyphCol, accentCol;
+                GetThemeIconPalette(themeStyle, false, out topCol, out botCol, out borderCol, out glyphCol, out accentCol);
+                var bg = new LinearGradientBrush(topCol, botCol, 90);
+                var border = new System.Windows.Media.Pen(new SolidColorBrush(borderCol), 2.5);
+                var dot = new SolidColorBrush(glyphCol);
+                var hi = new SolidColorBrush(accentCol);
                 dc.DrawRoundedRectangle(bg, border, new Rect(10, 10, 108, 108), 26, 26);
-                var dot = new SolidColorBrush(System.Windows.Media.Color.FromArgb(242, 255, 255, 255));
                 for (int r = 0; r < 3; r++)
                     for (int c = 0; c < 3; c++)
-                        dc.DrawRoundedRectangle(dot, null, new Rect(31 + c * 24, 31 + r * 24, 16, 16), 4, 4);
+                        dc.DrawRoundedRectangle((r == 0 && c == 0 && string.Equals(themeStyle, "MonoCoral", StringComparison.OrdinalIgnoreCase)) ? hi : dot, null, new Rect(31 + c * 24, 31 + r * 24, 16, 16), 4, 4);
             }
             var rtb = new RenderTargetBitmap(128, 128, 96, 96, PixelFormats.Pbgra32);
             rtb.Render(dv);
             rtb.Freeze();
             return rtb;
+        }
+
+        private static void GetThemeIconPalette(string style, bool isSettings,
+            out System.Windows.Media.Color topCol, out System.Windows.Media.Color botCol,
+            out System.Windows.Media.Color borderCol, out System.Windows.Media.Color fgCol,
+            out System.Windows.Media.Color knobCol)
+        {
+            string s = (style ?? "Dark").Trim().ToLowerInvariant();
+            if (s == "materialyou")
+            {
+                topCol    = isSettings ? System.Windows.Media.Color.FromRgb(126, 98, 232) : System.Windows.Media.Color.FromRgb(116, 86, 224);
+                botCol    = isSettings ? System.Windows.Media.Color.FromRgb(92, 64, 198)  : System.Windows.Media.Color.FromRgb(82, 54, 188);
+                borderCol = System.Windows.Media.Color.FromArgb(145, 236, 228, 255);
+                fgCol     = System.Windows.Media.Color.FromArgb(248, 255, 255, 255);
+                knobCol   = System.Windows.Media.Color.FromRgb(84, 56, 186);
+            }
+            else if (s == "liquidglass")
+            {
+                topCol    = System.Windows.Media.Color.FromArgb(238, 44, 48, 76);
+                botCol    = System.Windows.Media.Color.FromArgb(245, 22, 24, 44);
+                borderCol = System.Windows.Media.Color.FromArgb(170, 236, 188, 186);
+                fgCol     = System.Windows.Media.Color.FromRgb(248, 212, 210);
+                knobCol   = System.Windows.Media.Color.FromRgb(32, 28, 44);
+            }
+            else if (s == "monocoral")
+            {
+                topCol    = System.Windows.Media.Color.FromRgb(50, 52, 60);
+                botCol    = System.Windows.Media.Color.FromRgb(26, 27, 32);
+                borderCol = System.Windows.Media.Color.FromArgb(140, 255, 107, 61);
+                fgCol     = System.Windows.Media.Color.FromArgb(245, 248, 248, 250);
+                knobCol   = System.Windows.Media.Color.FromRgb(255, 107, 61);
+            }
+            else if (s == "pastelbento")
+            {
+                topCol    = System.Windows.Media.Color.FromRgb(106, 152, 252);
+                botCol    = System.Windows.Media.Color.FromRgb(64, 112, 232);
+                borderCol = System.Windows.Media.Color.FromArgb(165, 232, 244, 255);
+                fgCol     = System.Windows.Media.Color.FromArgb(248, 255, 255, 255);
+                knobCol   = System.Windows.Media.Color.FromRgb(56, 102, 216);
+            }
+            else if (s == "irismist")
+            {
+                topCol    = System.Windows.Media.Color.FromRgb(142, 130, 246);
+                botCol    = System.Windows.Media.Color.FromRgb(104, 92, 224);
+                borderCol = System.Windows.Media.Color.FromArgb(185, 255, 240, 248);
+                fgCol     = System.Windows.Media.Color.FromArgb(248, 255, 255, 255);
+                knobCol   = System.Windows.Media.Color.FromRgb(94, 82, 210);
+            }
+            else if (s == "light")
+            {
+                topCol    = System.Windows.Media.Color.FromRgb(246, 249, 255);
+                botCol    = System.Windows.Media.Color.FromRgb(220, 228, 242);
+                borderCol = System.Windows.Media.Color.FromArgb(115, 10, 132, 255);
+                fgCol     = System.Windows.Media.Color.FromRgb(10, 132, 255);
+                knobCol   = System.Windows.Media.Color.FromRgb(246, 249, 255);
+            }
+            else
+            {
+                topCol    = isSettings ? System.Windows.Media.Color.FromArgb(196, 30, 34, 46) : System.Windows.Media.Color.FromArgb(232, 56, 72, 98);
+                botCol    = isSettings ? System.Windows.Media.Color.FromArgb(228, 18, 22, 30) : System.Windows.Media.Color.FromArgb(244, 28, 38, 54);
+                borderCol = System.Windows.Media.Color.FromArgb(100, 255, 255, 255);
+                fgCol     = System.Windows.Media.Color.FromArgb(240, 255, 255, 255);
+                knobCol   = System.Windows.Media.Color.FromRgb(34, 40, 52);
+            }
         }
 
         public static Icon CreateTrayIcon()

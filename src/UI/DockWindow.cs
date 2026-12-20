@@ -441,6 +441,7 @@ namespace DewDock.UI
             Config.Theme = norm;
             AppleTheme.CurrentStyle = norm;
             SaveConfigPublic();
+            PopulateItems(true);
             InvalidateLaunchpad();
         }
         public void SetFontPreset(string preset)
@@ -457,6 +458,7 @@ namespace DewDock.UI
             string norm = AppleTheme.NormalizeStyle(style);
             Config.Theme = norm;
             AppleTheme.CurrentStyle = norm;
+            PopulateItems(false);
         }
         public void ApplyPreviewPin2(string pin2)
         {
@@ -1368,8 +1370,8 @@ namespace DewDock.UI
             foreach (var it in apps) _scrollPanel.Children.Add(CreateDockIconVisual(it, true));
 
             foreach (var it in new[] {
-                new DockItemData { Name = "应用启动台", SpecialAction = "LAUNCHPAD", Icon = ShellIconHelper.CreateLaunchpadIcon() },
-                new DockItemData { Name = "控制中心", SpecialAction = "SETTINGS", Icon = ShellIconHelper.CreateSettingsToggleIcon() }
+                new DockItemData { Name = "应用启动台", SpecialAction = "LAUNCHPAD", Icon = ShellIconHelper.CreateLaunchpadIcon(Config.Theme) },
+                new DockItemData { Name = "控制中心", SpecialAction = "SETTINGS", Icon = ShellIconHelper.CreateSettingsToggleIcon(Config.Theme) }
             }) _rightPanel.Children.Add(CreateDockIconVisual(it, false));
 
             int showCnt = Math.Min(Math.Max(6, Config.VisibleCount), Math.Max(1, apps.Count));
