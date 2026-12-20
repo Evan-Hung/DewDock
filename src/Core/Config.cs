@@ -29,8 +29,8 @@ namespace DewDock.Core
         public string ClockDateLocale = "EN";     // "EN" or "ZH"
         public bool ClockLocked = true;           // true = click-through & immovable!
 
-        // Theme & Typography ("LiquidGlass", "MonoCoral", "PastelBento", "IrisMist", "Dark", "Light")
-        public string Theme = "Dark";
+        // Theme & Typography ("MaterialYou", "LiquidGlass", "MonoCoral", "PastelBento", "IrisMist", "Dark", "Light")
+        public string Theme = "MaterialYou";
         public string FontPreset = "Soft";        // "Soft" (Noto/DengXian), "Rounded" (YouYuan), "Classic" (YaHei)
 
         // General behavior
@@ -112,7 +112,7 @@ namespace DewDock.Core
                 sb.AppendLine("ClockWeight=" + ClockWeight);
                 sb.AppendLine("ClockDateLocale=" + ClockDateLocale);
                 sb.AppendLine("ClockLocked=" + ClockLocked);
-                sb.AppendLine("Theme=" + (Theme ?? "Dark"));
+                sb.AppendLine("Theme=" + (Theme ?? "MaterialYou"));
                 sb.AppendLine("FontPreset=" + (FontPreset ?? "Soft"));
                 sb.AppendLine("FocusRunningApp=" + FocusRunningApp);
                 sb.AppendLine("AutoHideTaskbar=" + AutoHideTaskbar);

@@ -76,7 +76,8 @@ namespace DewDock.UI
             if (string.Equals(style, "PastelBento", StringComparison.OrdinalIgnoreCase)) return "PastelBento";
             if (string.Equals(style, "IrisMist", StringComparison.OrdinalIgnoreCase))    return "IrisMist";
             if (string.Equals(style, "Light", StringComparison.OrdinalIgnoreCase))       return "Light";
-            return "Dark";
+            if (string.Equals(style, "Dark", StringComparison.OrdinalIgnoreCase))        return "Dark";
+            return "MaterialYou";
         }
 
         private static readonly FontFamily _fontSoft = new FontFamily("Segoe UI Variable Text, Noto Sans SC, DengXian, Microsoft YaHei UI, Segoe UI");

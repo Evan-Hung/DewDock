@@ -393,7 +393,7 @@ namespace DewDock.Core
             return rtb;
         }
 
-        public static BitmapSource CreateSettingsToggleIcon(string themeStyle = "Dark")
+        public static BitmapSource CreateSettingsToggleIcon(string themeStyle = "MaterialYou")
         {
             var dv = new DrawingVisual();
             using (var dc = dv.RenderOpen())
@@ -416,7 +416,7 @@ namespace DewDock.Core
             return rtb;
         }
 
-        public static BitmapSource CreateLaunchpadIcon(string themeStyle = "Dark")
+        public static BitmapSource CreateLaunchpadIcon(string themeStyle = "MaterialYou")
         {
             var dv = new DrawingVisual();
             using (var dc = dv.RenderOpen())
@@ -443,7 +443,7 @@ namespace DewDock.Core
             out System.Windows.Media.Color borderCol, out System.Windows.Media.Color fgCol,
             out System.Windows.Media.Color knobCol)
         {
-            string s = (style ?? "Dark").Trim().ToLowerInvariant();
+            string s = (style ?? "MaterialYou").Trim().ToLowerInvariant();
             if (s == "materialyou")
             {
                 topCol    = isSettings ? System.Windows.Media.Color.FromRgb(126, 98, 232) : System.Windows.Media.Color.FromRgb(116, 86, 224);
