@@ -16,7 +16,7 @@
 ## 视觉预览 / Preview（默认 · 谷歌紫 Material You）
 
 ### 悬空真倒影 Dock + 原生加粗大时钟（主题联动功能图标）
-![DewDock Desktop Preview](docs/preview.png)
+![DewDock Desktop Preview](docs/preview-v121.png)
 
 ### Google Material You 风格应用启动台（热缓存秒开 + 三分类拖拽分组）
 ![DewDock Launchpad Preview](docs/launchpad.png)
@@ -24,11 +24,11 @@
 ### 紧凑一屏控制中心（谷歌紫） & 7 套统一尺寸主题联动
 <table>
   <tr>
-    <td width="33%" align="center"><img src="docs/control-center.png" alt="DewDock Material You Control Center" /></td>
+    <td width="33%" align="center"><img src="docs/control-center-v121.png" alt="DewDock Material You Control Center" /></td>
     <td width="67%" align="center"><img src="docs/themes.png" alt="DewDock 7 Unified Themes & Linked Dock Icons" /></td>
   </tr>
   <tr>
-    <td align="center"><b>默认 · 谷歌紫 Material You 控制中心</b></td>
+    <td align="center"><b>默认 · 谷歌紫控制中心</b></td>
     <td align="center"><b>7 套统一尺寸面板 + 右侧功能图标随主题实时变色</b></td>
   </tr>
 </table>
@@ -147,9 +147,9 @@ DewDock/
 ├─ assets/
 │  └─ DewDock.ico                # Titanium Pro 应用图标
 ├─ docs/
-│  ├─ preview.png                # 桌面主视觉预览（谷歌紫）
+│  ├─ preview-v121.png           # 桌面主视觉预览（谷歌紫）
 │  ├─ launchpad.png              # 应用启动台预览（谷歌紫）
-│  ├─ control-center.png         # 控制中心预览（谷歌紫）
+│  ├─ control-center-v121.png    # 控制中心预览（谷歌紫）
 │  └─ themes.png                 # 7 套统一尺寸主题与联动图标预览
 └─ src/
    ├─ Program.cs                 # 程序入口、单实例锁与预览渲染 CLI
