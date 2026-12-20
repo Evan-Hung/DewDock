@@ -57,6 +57,7 @@
 | `ShowBackdropPill` | `false` | `false` 无底框纯粹水面倒影；`true` 显示微磨砂玻璃底框 |
 | `ReflectionOpacity` | `0.76` | 水面倒影透明度（`0.0` 关闭倒影 ~ `1.0` 最强倒影） |
 | `ScrollBarSensitivity` | `0.70` | 底部白色滚动条手拖灵敏度倍率（`0.25` 精细 ~ `2.50` 疾速） |
+| `LeftPinnedApp2` | 空（默认任务管理器） | 左侧第 2 固定位可自定义为任意应用名或 `.lnk`/`.exe` 路径 |
 | `ShowClock` | `true` | 是否显示内置桌面居中大时钟 |
 | `ClockCenterXPercent` | `0.500` | 时钟中心水平位置占比（`0.500` 为水平居中，拖动后自动记忆） |
 | `ClockTopPercent` | `0.150` | 时钟距离屏幕顶部的高度占比（默认 `15%`，为顶部灵动岛留出安全区，拖动后自动记忆） |
@@ -64,7 +65,8 @@
 | `ClockWeight` | `Bold` | 时钟字重：`Light`（极细） / `Regular`（常规） / `Bold`（加粗） |
 | `ClockDateLocale` | `EN` | 日期语言：`EN`（英文）或 `ZH`（中文，如 `2026年12月10日 星期四`） |
 | `ClockLocked` | `true` | `true` 锁定点击穿透防误拖；`false` 允许鼠标拖动微调时钟位置 |
-| `Theme` | `Dark` | 控制中心主题：`Dark`（深色磨砂）或 `Light`（浅色磨砂） |
+| `Theme` | `MaterialYou` | 界面风格：`MaterialYou` / `LiquidGlass` / `MonoCoral` / `PastelBento` / `IrisMist` / `Dark` / `Light` |
+| `FontPreset` | `Soft` | 字体风格：`Soft`（柔和无棱角）/ `Rounded`（圆润幼圆）/ `Classic`（雅黑） |
 | `FocusRunningApp` | `true` | `true` 点击已运行图标优先切回/恢复已有窗口（`Shift+点击`强制多开）；`false` 每次点击均新开 |
 | `AutoHideTaskbar` | `true` | 启动极简模式时是否自动隐藏 Windows 任务栏 |
 | `HideDesktopIcons` | `true` | 启动极简模式时是否自动隐藏桌面原有杂乱图标 |

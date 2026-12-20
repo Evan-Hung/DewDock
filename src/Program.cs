@@ -31,6 +31,7 @@ namespace DewDock
             {
                 var app = new Application();
                 var dock = new DockWindow(appRoot, previewOnly: true);
+                if (args.Length >= 3) dock.ApplyPreviewStyle(args[2]);
                 var cc = new ControlCenterWindow(dock);
                 cc.RenderStandalonePreview(args[1]);
                 return;
@@ -39,14 +40,16 @@ namespace DewDock
             {
                 var app = new Application();
                 var dock = new DockWindow(appRoot, previewOnly: true);
-                var lp = new LaunchpadWindow(dock);
-                lp.RenderStandalonePreview(args[1]);
+                if (args.Length >= 3) dock.ApplyPreviewStyle(args[2]);
+                var lp = new LaunchpadWindow(dock, previewOnly: true);
+                lp.RenderStandalonePreview(args[1], args.Length >= 4 ? args[3] : null);
                 return;
             }
             if (args.Length >= 2 && args[0] == "--render-dock-hover")
             {
                 var app = new Application();
                 var dock = new DockWindow(appRoot, previewOnly: true);
+                if (args.Length >= 3) dock.ApplyPreviewPin2(args[2]);
                 dock.RenderHoverCheckPreview(args[1]);
                 return;
             }

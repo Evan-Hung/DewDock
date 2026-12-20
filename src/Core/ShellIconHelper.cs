@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -35,36 +36,130 @@ namespace DewDock.Core
         private const int SIIGBF_BIGGERSIZEOK = 0x01;
         private const int SIIGBF_ICONONLY = 0x04;
 
-        public static bool IsFolderShortcut(string lnkPath)
+        private struct CachedEntry<T>
         {
-            if (!lnkPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return false;
-            try
+            public long StampTicks;
+            public long FileLength;
+            public T Value;
+        }
+
+        private class ShortcutMeta
+        {
+            public string TargetPath;
+            public string IconLocation;
+            public bool IsDirectoryTarget;
+        }
+
+        private static readonly object _cacheLock = new object();
+        private static readonly Dictionary<string, CachedEntry<BitmapSource>> _iconCache =
+            new Dictionary<string, CachedEntry<BitmapSource>>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, CachedEntry<ShortcutMeta>> _shortcutCache =
+            new Dictionary<string, CachedEntry<ShortcutMeta>>(StringComparer.OrdinalIgnoreCase);
+        [ThreadStatic]
+        private static dynamic _wshShell;
+
+        private static dynamic GetWshShell()
+        {
+            if (_wshShell == null)
             {
                 Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-                if (shellType == null) return false;
-                dynamic shell = Activator.CreateInstance(shellType);
-                dynamic sc = shell.CreateShortcut(lnkPath);
-                string target = (string)sc.TargetPath;
-                if (!string.IsNullOrEmpty(target) && Directory.Exists(target)) return true;
+                if (shellType != null) _wshShell = Activator.CreateInstance(shellType);
+            }
+            return _wshShell;
+        }
+
+        private static void GetFileStamp(string path, out long ticks, out long length)
+        {
+            ticks = 0; length = -1;
+            try
+            {
+                if (File.Exists(path))
+                {
+                    var fi = new FileInfo(path);
+                    ticks = fi.LastWriteTimeUtc.Ticks;
+                    length = fi.Length;
+                }
+                else if (Directory.Exists(path))
+                {
+                    var di = new DirectoryInfo(path);
+                    ticks = di.LastWriteTimeUtc.Ticks;
+                    length = -2;
+                }
             }
             catch { }
-            return false;
+        }
+
+        public static void InvalidateIconCache(string path = null)
+        {
+            lock (_cacheLock)
+            {
+                if (string.IsNullOrEmpty(path))
+                {
+                    _iconCache.Clear();
+                    _shortcutCache.Clear();
+                    return;
+                }
+                string norm = path.Trim();
+                string prefix = norm + "|";
+                var badIcons = _iconCache.Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
+                foreach (var k in badIcons) _iconCache.Remove(k);
+                _shortcutCache.Remove(norm);
+            }
+        }
+
+        private static ShortcutMeta GetShortcutMeta(string lnkPath)
+        {
+            if (string.IsNullOrEmpty(lnkPath) || !lnkPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return null;
+            long ticks, len;
+            GetFileStamp(lnkPath, out ticks, out len);
+            lock (_cacheLock)
+            {
+                CachedEntry<ShortcutMeta> hit;
+                if (_shortcutCache.TryGetValue(lnkPath, out hit) && hit.StampTicks == ticks && hit.FileLength == len)
+                    return hit.Value;
+            }
+            ShortcutMeta meta = null;
+            try
+            {
+                dynamic shell = GetWshShell();
+                if (shell != null)
+                {
+                    dynamic sc = shell.CreateShortcut(lnkPath);
+                    string target = ((string)sc.TargetPath) ?? "";
+                    string iconLoc = ((string)sc.IconLocation) ?? "";
+                    bool isDir = !string.IsNullOrEmpty(target) && Directory.Exists(target);
+                    meta = new ShortcutMeta { TargetPath = target, IconLocation = iconLoc, IsDirectoryTarget = isDir };
+                }
+            }
+            catch { }
+            if (meta != null)
+            {
+                lock (_cacheLock)
+                {
+                    _shortcutCache[lnkPath] = new CachedEntry<ShortcutMeta> { StampTicks = ticks, FileLength = len, Value = meta };
+                }
+            }
+            return meta;
+        }
+
+        public static bool IsFolderShortcut(string lnkPath)
+        {
+            var meta = GetShortcutMeta(lnkPath);
+            return meta != null && meta.IsDirectoryTarget;
         }
 
         private static BitmapSource TryLoadDirectIcoOrTarget(string lnkPath, out string resolvedTarget)
         {
             resolvedTarget = null;
-            if (!lnkPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return null;
+            var meta = GetShortcutMeta(lnkPath);
+            if (meta == null) return null;
+
+            string target = meta.TargetPath;
+            string iconLoc = meta.IconLocation;
+            if (!string.IsNullOrEmpty(target) && (File.Exists(target) || Directory.Exists(target))) resolvedTarget = target;
+
             try
             {
-                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-                if (shellType == null) return null;
-                dynamic shell = Activator.CreateInstance(shellType);
-                dynamic sc = shell.CreateShortcut(lnkPath);
-                string iconLoc = (string)sc.IconLocation;
-                string target = (string)sc.TargetPath;
-                if (!string.IsNullOrEmpty(target) && (File.Exists(target) || Directory.Exists(target))) resolvedTarget = target;
-
                 if (!string.IsNullOrEmpty(iconLoc))
                 {
                     int comma = iconLoc.LastIndexOf(',');
@@ -86,6 +181,32 @@ namespace DewDock.Core
         }
 
         public static BitmapSource GetHighResIcon(string path, int pixelSize = 256)
+        {
+            if (string.IsNullOrEmpty(path)) return CreateFallbackGlyphIcon("APP", System.Windows.Media.Color.FromRgb(75, 130, 220));
+
+            long ticks, len;
+            GetFileStamp(path, out ticks, out len);
+            string cacheKey = path + "|" + pixelSize;
+            lock (_cacheLock)
+            {
+                CachedEntry<BitmapSource> cached;
+                if (_iconCache.TryGetValue(cacheKey, out cached) && cached.StampTicks == ticks && cached.FileLength == len && cached.Value != null)
+                    return cached.Value;
+            }
+
+            BitmapSource result = ExtractHighResIconUncached(path, pixelSize);
+            if (result != null)
+            {
+                if (result.CanFreeze && !result.IsFrozen) result.Freeze();
+                lock (_cacheLock)
+                {
+                    _iconCache[cacheKey] = new CachedEntry<BitmapSource> { StampTicks = ticks, FileLength = len, Value = result };
+                }
+            }
+            return result;
+        }
+
+        private static BitmapSource ExtractHighResIconUncached(string path, int pixelSize)
         {
             string resolvedTarget;
             BitmapSource directIco = TryLoadDirectIcoOrTarget(path, out resolvedTarget);
@@ -185,11 +306,9 @@ namespace DewDock.Core
                 }
 
                 // Pass 2: detect Windows 11 legacy "tiny 32px icon centered inside a faint 1px 256x256 border box"
-                // (e.g. CAJViewer, EndNote, LaTeXSnipper, midas Gen, Origin 2018)
                 int borderSkip = Math.Max(8, Math.Min(w, h) / 16);
                 int inMinX = w, inMinY = h, inMaxX = -1, inMaxY = -1;
                 int ringOpaque = 0, ringTotal = 0;
-                int ringOuter = borderSkip;
                 int ringInner = Math.Max(borderSkip + 12, Math.Min(w, h) / 4);
 
                 for (int y = borderSkip; y < h - borderSkip; y++)
@@ -224,6 +343,20 @@ namespace DewDock.Core
                         return CropSquareAround(fmt, w, h, inMinX, inMinY, inMaxX, inMaxY);
                     }
                 }
+
+                // Pass 3: gentle optical margin trim for padded vector/folder icons (e.g. fill ~75%x89% vs Explorer ~88%x100%)
+                int bw = maxX - minX + 1;
+                int bh = maxY - minY + 1;
+                int minDim = Math.Min(w, h);
+                if (side <= (int)(minDim * 0.92) && Math.Min(bw, bh) <= (int)(minDim * 0.80) && side > (int)(minDim * 0.25))
+                {
+                    int pad = Math.Max(1, (int)(side * 0.02));
+                    int cropSize = Math.Min(minDim, side + pad * 2);
+                    int cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+                    int x1 = Math.Max(0, Math.Min(w - cropSize, cx - cropSize / 2));
+                    int y1 = Math.Max(0, Math.Min(h - cropSize, cy - cropSize / 2));
+                    return new CroppedBitmap(fmt, new Int32Rect(x1, y1, cropSize, cropSize));
+                }
                 return src;
             }
             catch { return src; }
@@ -250,7 +383,7 @@ namespace DewDock.Core
                     System.Windows.Media.Color.FromArgb(245, (byte)(bg.R * 0.7), (byte)(bg.G * 0.7), (byte)(bg.B * 0.7)), 90);
                 dc.DrawRoundedRectangle(brush, new System.Windows.Media.Pen(new SolidColorBrush(System.Windows.Media.Color.FromArgb(100, 255, 255, 255)), 2), new Rect(12, 12, 104, 104), 24, 24);
                 var ft = new FormattedText(label, System.Globalization.CultureInfo.InvariantCulture,
-                    FlowDirection.LeftToRight, new Typeface(new System.Windows.Media.FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
+                    FlowDirection.LeftToRight, new Typeface(new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
                     34, System.Windows.Media.Brushes.White, 1.0);
                 dc.DrawText(ft, new System.Windows.Point(64 - ft.Width / 2, 64 - ft.Height / 2));
             }
@@ -303,7 +436,6 @@ namespace DewDock.Core
 
         public static Icon CreateTrayIcon()
         {
-            // Prefer the embedded Titanium Pro win32 application icon directly from DewDock.exe!
             try
             {
                 string exePath = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
@@ -315,7 +447,6 @@ namespace DewDock.Core
             }
             catch { }
 
-            // Clean vector fallback matching Option E (Titanium Pro 4-color Dock)
             using (var bmp = new Bitmap(32, 32))
             using (var g = Graphics.FromImage(bmp))
             {
