@@ -46,8 +46,16 @@ namespace DewDock.UI
         private HashSet<string> _newApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private List<DockItemData> _allDiscoveredApps = new List<DockItemData>();
         private List<DockItemData> _visibleScrollApps = new List<DockItemData>();
+        private List<DockItemData> _cachedArchiveApps = null;
+        private List<DockItemData> _cachedDesktopFolders = null;
+        private bool _archiveDirty = true;
+        private bool _foldersDirty = true;
+        private string _activePinnedSlot2Name = "";
         private readonly List<FileSystemWatcher> _watchers = new List<FileSystemWatcher>();
+        private readonly object _pendingLock = new object();
+        private readonly HashSet<string> _pendingIconPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private DispatcherTimer _watchDebounce;
+        private DispatcherTimer _delayedIconRetry;
         private string _watchedDesktopDir = "";
         private int _watchdogTicks = 0;
 
@@ -117,7 +125,9 @@ namespace DewDock.UI
             _aliasesPath = Path.Combine(_dataDir, "aliases.txt");
 
             Config = AppConfig.Load(_configPath);
-            AppleTheme.IsLight = string.Equals(Config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            AppleTheme.CurrentStyle = AppleTheme.NormalizeStyle(Config.Theme);
+            AppleTheme.FontPreset = string.IsNullOrWhiteSpace(Config.FontPreset) ? "Soft" : Config.FontPreset;
+            AppleTheme.ApplySoftTypography(this);
             _customOrder = ListFileStore.ReadLines(_orderPath);
             _archiveOrder = ListFileStore.ReadLines(_archiveOrderPath);
             _folderOrder = ListFileStore.ReadLines(_folderOrderPath);
@@ -198,18 +208,18 @@ namespace DewDock.UI
                 _trayIcon = new Forms.NotifyIcon { Text = "DewDock", Visible = true };
             }
             var m = new Forms.ContextMenuStrip();
-            m.Items.Add("打开应用启动台 (Alt+Shift+L)", null, (s, e) => Dispatcher.Invoke(new Action(ToggleLaunchpad)));
-            m.Items.Add("一键清屏 / 恢复所有窗口 (Alt+Shift+C)", null, (s, e) => Dispatcher.Invoke(new Action(ToggleZenClearScreen)));
-            m.Items.Add("打开苹果风控制中心 (Alt+Shift+S)", null, (s, e) => Dispatcher.Invoke(new Action(ToggleControlCenter)));
-            m.Items.Add("显示 / 隐藏 Dock (Alt+Shift+H)", null, (s, e) => Dispatcher.Invoke(new Action(ToggleDockVisibilityOnly)));
-            m.Items.Add("一键切换：DewDock ⇄ 原始桌面 (Alt+Shift+D)", null, (s, e) => Dispatcher.Invoke(new Action(ToggleMinimalVsOriginalMode)));
+            m.Items.Add("应用启动台", null, (s, e) => Dispatcher.Invoke(new Action(ToggleLaunchpad)));
+            m.Items.Add("一键清屏", null, (s, e) => Dispatcher.Invoke(new Action(ToggleZenClearScreen)));
+            m.Items.Add("控制中心", null, (s, e) => Dispatcher.Invoke(new Action(ToggleControlCenter)));
+            m.Items.Add("显示 / 隐藏 Dock", null, (s, e) => Dispatcher.Invoke(new Action(ToggleDockVisibilityOnly)));
+            m.Items.Add("切换原始桌面", null, (s, e) => Dispatcher.Invoke(new Action(ToggleMinimalVsOriginalMode)));
             m.Items.Add(new Forms.ToolStripSeparator());
-            m.Items.Add("自定义图标顺序...", null, (s, e) => Dispatcher.Invoke(new Action(OpenOrderManager)));
-            m.Items.Add("刷新桌面图标与路径", null, (s, e) => Dispatcher.Invoke(new Action(RefreshDesktopApps)));
-            m.Items.Add("打开自定义软件目录 · 进 Dock (custom_apps)", null, (s, e) => { try { Directory.CreateDirectory(_customAppsDir); Process.Start("explorer.exe", "\"" + _customAppsDir + "\""); } catch { } });
-            m.Items.Add("打开仅启动台目录 · 不上 Dock (launchpad_apps)", null, (s, e) => { try { Directory.CreateDirectory(_launchpadAppsDir); Process.Start("explorer.exe", "\"" + _launchpadAppsDir + "\""); } catch { } });
+            m.Items.Add("图标排序...", null, (s, e) => Dispatcher.Invoke(new Action(OpenOrderManager)));
+            m.Items.Add("刷新图标", null, (s, e) => Dispatcher.Invoke(new Action(RefreshDesktopApps)));
+            m.Items.Add("自定义目录 · Dock", null, (s, e) => { try { Directory.CreateDirectory(_customAppsDir); Process.Start("explorer.exe", "\"" + _customAppsDir + "\""); } catch { } });
+            m.Items.Add("仅启动台目录", null, (s, e) => { try { Directory.CreateDirectory(_launchpadAppsDir); Process.Start("explorer.exe", "\"" + _launchpadAppsDir + "\""); } catch { } });
             m.Items.Add(new Forms.ToolStripSeparator());
-            m.Items.Add("彻底退出 DewDock", null, (s, e) => Dispatcher.Invoke(new Action(ShutdownCompletely)));
+            m.Items.Add("退出程序", null, (s, e) => Dispatcher.Invoke(new Action(ShutdownCompletely)));
             _trayIcon.ContextMenuStrip = m;
             _trayIcon.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) Dispatcher.Invoke(new Action(ToggleControlCenter)); };
         }
@@ -231,7 +241,8 @@ namespace DewDock.UI
                 }
             }
             catch { }
-            if (_activeLaunchpad != null) { try { _activeLaunchpad.SafeClose(); } catch { } _activeLaunchpad = null; }
+            if (_activeLaunchpad != null) { try { _activeLaunchpad.ForceClose(); } catch { } _activeLaunchpad = null; }
+            if (_delayedIconRetry != null) { _delayedIconRetry.Stop(); _delayedIconRetry = null; }
             if (_clockWindow != null) { try { _clockWindow.Close(); } catch { } _clockWindow = null; }
             if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); _trayIcon = null; }
         }
@@ -240,8 +251,20 @@ namespace DewDock.UI
         {
             if (_watchDebounce == null)
             {
-                _watchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+                _watchDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(950) };
                 _watchDebounce.Tick += (s, e) => { _watchDebounce.Stop(); OnWatchedFoldersChanged(); };
+            }
+            if (_delayedIconRetry == null)
+            {
+                _delayedIconRetry = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3200) };
+                _delayedIconRetry.Tick += (s, e) =>
+                {
+                    _delayedIconRetry.Stop();
+                    ShellIconHelper.InvalidateIconCache(null);
+                    _archiveDirty = true; _foldersDirty = true;
+                    PopulateItems(true);
+                    InvalidateLaunchpad();
+                };
             }
             foreach (var old in _watchers) { try { old.EnableRaisingEvents = false; old.Dispose(); } catch { } }
             _watchers.Clear();
@@ -257,15 +280,27 @@ namespace DewDock.UI
                 if (string.IsNullOrEmpty(d) || !Directory.Exists(d)) continue;
                 try
                 {
-                    var w = new FileSystemWatcher(d) { IncludeSubdirectories = false, NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite };
+                    var w = new FileSystemWatcher(d) { IncludeSubdirectories = false, NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size };
                     FileSystemEventHandler handler = (s, e) =>
                     {
-                        string ext = Path.GetExtension(e.FullPath ?? "").ToLowerInvariant();
-                        if (ext == ".lnk" || ext == ".exe" || ext == ".url")
+                        string fp = e.FullPath ?? "";
+                        string ext = Path.GetExtension(fp).ToLowerInvariant();
+                        if (ext == ".lnk" || ext == ".exe" || ext == ".url" || ext == ".ico" || Directory.Exists(fp) || e.ChangeType == WatcherChangeTypes.Deleted)
+                        {
+                            lock (_pendingLock) { if (!string.IsNullOrEmpty(fp)) _pendingIconPaths.Add(fp); }
                             Dispatcher.BeginInvoke(new Action(() => { _watchDebounce.Stop(); _watchDebounce.Start(); }));
+                        }
                     };
-                    w.Created += handler; w.Deleted += handler;
-                    w.Renamed += (s, e) => Dispatcher.BeginInvoke(new Action(() => { _watchDebounce.Stop(); _watchDebounce.Start(); }));
+                    w.Created += handler; w.Deleted += handler; w.Changed += handler;
+                    w.Renamed += (s, e) =>
+                    {
+                        lock (_pendingLock)
+                        {
+                            if (!string.IsNullOrEmpty(e.OldFullPath)) _pendingIconPaths.Add(e.OldFullPath);
+                            if (!string.IsNullOrEmpty(e.FullPath)) _pendingIconPaths.Add(e.FullPath);
+                        }
+                        Dispatcher.BeginInvoke(new Action(() => { _watchDebounce.Stop(); _watchDebounce.Start(); }));
+                    };
                     w.EnableRaisingEvents = true;
                     _watchers.Add(w);
                 }
@@ -273,14 +308,33 @@ namespace DewDock.UI
             }
         }
 
+        private void InvalidateLaunchpad()
+        {
+            if (_activeLaunchpad != null) _activeLaunchpad.InvalidateData();
+        }
+
         public void RefreshDesktopApps()
         {
+            ShellIconHelper.InvalidateIconCache(null);
+            _archiveDirty = true;
+            _foldersDirty = true;
             SetupFileWatchers();
             PopulateItems(true);
+            InvalidateLaunchpad();
         }
 
         private void OnWatchedFoldersChanged()
         {
+            List<string> changedPaths;
+            lock (_pendingLock)
+            {
+                changedPaths = _pendingIconPaths.ToList();
+                _pendingIconPaths.Clear();
+            }
+            foreach (var p in changedPaths) ShellIconHelper.InvalidateIconCache(p);
+            _archiveDirty = true;
+            _foldersDirty = true;
+
             var prevKnown = new HashSet<string>(_customOrder, StringComparer.OrdinalIgnoreCase);
             var newlyFound = new List<string>();
             var latest = DiscoverApps(prevKnown, newlyFound);
@@ -296,11 +350,17 @@ namespace DewDock.UI
                 }
                 SaveLists();
                 PopulateItems(true);
+                InvalidateLaunchpad();
+                // Re-fetch icons 3.2s later in case an installer finished flushing target .exe icons after creating the .lnk
+                if (_delayedIconRetry != null) { _delayedIconRetry.Stop(); _delayedIconRetry.Start(); }
                 if (_trayIcon != null)
-                    _trayIcon.ShowBalloonTip(3200, "DewDock 发现新应用", string.Join("、", newlyFound.Take(3)) + " 已收录到可选列表（标蓝 NEW），打开排序管理器可拖到首屏！", Forms.ToolTipIcon.Info);
+                    _trayIcon.ShowBalloonTip(3200, "发现新应用", string.Join("、", newlyFound.Take(3)) + " 已收录", Forms.ToolTipIcon.Info);
             }
-            else if (latest.Count != _allDiscoveredApps.Count) PopulateItems(true);
-            if (_activeLaunchpad != null && _activeLaunchpad.IsVisible) _activeLaunchpad.RebuildSections();
+            else if (latest.Count != _allDiscoveredApps.Count || changedPaths.Count > 0)
+            {
+                PopulateItems(true);
+                InvalidateLaunchpad();
+            }
         }
 
         private void OnSourceInitialized(object sender, EventArgs e)
@@ -362,6 +422,7 @@ namespace DewDock.UI
             ListFileStore.WriteLines(_orderPath, "DewDock Custom Order (First " + Config.VisibleCount + " appear on page 1)", _customOrder);
             ListFileStore.WriteLines(_hiddenPath, "DewDock Hidden Apps (Original shortcuts stay untouched)", _hiddenApps.OrderBy(s => s));
             ListFileStore.WriteLines(_newPath, "Newly Detected Apps", _newApps.OrderBy(s => s));
+            if (_activeLaunchpad != null && !_activeLaunchpad.IsVisible) _activeLaunchpad.InvalidateData();
         }
 
         public void SetBottomOffset(double v, bool saveNow = true) { Config.BottomOffset = Math.Max(8, Math.Min(450, v)); if (saveNow) SaveConfigPublic(); PositionWindow(); }
@@ -373,7 +434,42 @@ namespace DewDock.UI
         public void SetBackdropPill(bool v) { Config.ShowBackdropPill = v; SaveConfigPublic(); ApplyBackdropStyle(); }
         public void SetScrollBarSensitivity(double v, bool saveNow = true) { Config.ScrollBarSensitivity = Math.Max(0.25, Math.Min(2.50, Math.Round(v, 2))); if (saveNow) SaveConfigPublic(); }
         public void SetFocusRunningApp(bool v) { Config.FocusRunningApp = v; SaveConfigPublic(); }
-        public void SetLightTheme(bool isLight) { AppleTheme.IsLight = isLight; Config.Theme = isLight ? "Light" : "Dark"; SaveConfigPublic(); }
+        public void SetLightTheme(bool isLight) { SetUiStyle(isLight ? "Light" : "Dark"); }
+        public void SetUiStyle(string style)
+        {
+            string norm = AppleTheme.NormalizeStyle(style);
+            Config.Theme = norm;
+            AppleTheme.CurrentStyle = norm;
+            SaveConfigPublic();
+            InvalidateLaunchpad();
+        }
+        public void SetFontPreset(string preset)
+        {
+            string p = (string.Equals(preset, "Rounded", StringComparison.OrdinalIgnoreCase) || string.Equals(preset, "Classic", StringComparison.OrdinalIgnoreCase)) ? preset : "Soft";
+            Config.FontPreset = p;
+            AppleTheme.FontPreset = p;
+            if (_tooltipText != null) _tooltipText.FontFamily = AppleTheme.FontCN;
+            SaveConfigPublic();
+            InvalidateLaunchpad();
+        }
+        public void ApplyPreviewStyle(string style)
+        {
+            string norm = AppleTheme.NormalizeStyle(style);
+            Config.Theme = norm;
+            AppleTheme.CurrentStyle = norm;
+        }
+        public void ApplyPreviewPin2(string pin2)
+        {
+            Config.LeftPinnedApp2 = pin2 ?? "";
+            PopulateItems(false);
+        }
+        public void SetLeftPinnedApp2(string pathOrName)
+        {
+            Config.LeftPinnedApp2 = pathOrName ?? "";
+            SaveConfigPublic();
+            PopulateItems(true);
+            InvalidateLaunchpad();
+        }
         public void ToggleDesktopIcons() { NativeWin32.SetDesktopIconsHidden(!NativeWin32.AreDesktopIconsHidden()); }
         public bool IsAutoStartEnabled() { return NativeWin32.IsAutoStartEnabled(); }
         public void SetAutoStart(bool enable) { NativeWin32.SetAutoStart(enable, Process.GetCurrentProcess().MainModule.FileName); }
@@ -472,13 +568,12 @@ namespace DewDock.UI
 
         public void ToggleLaunchpad()
         {
-            if (_activeLaunchpad != null && _activeLaunchpad.IsVisible) { _activeLaunchpad.SafeClose(); _activeLaunchpad = null; return; }
+            if (_activeLaunchpad != null && _activeLaunchpad.IsVisible) { _activeLaunchpad.SafeClose(); return; }
             if (_activeControlCenter != null && _activeControlCenter.IsVisible) { _activeControlCenter.Close(); _activeControlCenter = null; }
             HideTooltip();
-            _activeLaunchpad = new LaunchpadWindow(this);
-            _activeLaunchpad.Closed += (s, e) => _activeLaunchpad = null;
-            _activeLaunchpad.Show();
-            _activeLaunchpad.Activate();
+            if (_activeLaunchpad == null)
+                _activeLaunchpad = new LaunchpadWindow(this);
+            _activeLaunchpad.PrepareAndShow();
         }
 
         public bool IsNewApp(string name) { return _newApps.Contains(name); }
@@ -550,6 +645,7 @@ namespace DewDock.UI
 
         public List<DockItemData> GetLaunchpadArchiveApps()
         {
+            if (!_archiveDirty && _cachedArchiveApps != null) return _cachedArchiveApps;
             var dict = new Dictionary<string, DockItemData>(StringComparer.OrdinalIgnoreCase);
             var scanDirs = new List<string> { _launchpadAppsDir, GetResolvedArchiveDir() };
             foreach (var dir in scanDirs.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -576,7 +672,6 @@ namespace DewDock.UI
                     catch { }
                 }
             }
-            // Also include any Dock/Desktop/custom_apps items toggled to Launchpad-only (stored cleanly in _hiddenApps!)
             foreach (var a in _allDiscoveredApps)
             {
                 if (_hiddenApps.Contains(a.Name) && !dict.ContainsKey(a.Name))
@@ -586,11 +681,14 @@ namespace DewDock.UI
             foreach (var name in _archiveOrder) { if (dict.ContainsKey(name)) { ordered.Add(dict[name]); dict.Remove(name); } }
             foreach (var kv in dict.OrderBy(k => k.Key, StringComparer.CurrentCultureIgnoreCase)) ordered.Add(kv.Value);
             _archiveOrder = ordered.Select(x => x.Name).ToList();
-            return ordered;
+            _cachedArchiveApps = ordered;
+            _archiveDirty = false;
+            return _cachedArchiveApps;
         }
 
         public List<DockItemData> GetLaunchpadDesktopFolders()
         {
+            if (!_foldersDirty && _cachedDesktopFolders != null) return _cachedDesktopFolders;
             var dict = new Dictionary<string, DockItemData>(StringComparer.OrdinalIgnoreCase);
             var dirs = new List<string> { NativeWin32.GetLiveDesktopPath() };
             if (Config.IncludePublicDesktop) dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
@@ -622,7 +720,9 @@ namespace DewDock.UI
             foreach (var name in _folderOrder) { if (dict.ContainsKey(name)) { ordered.Add(dict[name]); dict.Remove(name); } }
             foreach (var kv in dict.OrderBy(k => k.Key, StringComparer.CurrentCultureIgnoreCase)) ordered.Add(kv.Value);
             _folderOrder = ordered.Select(x => x.Name).ToList();
-            return ordered;
+            _cachedDesktopFolders = ordered;
+            _foldersDirty = false;
+            return _cachedDesktopFolders;
         }
 
         public void ReorderCommonFromLaunchpad(string srcName, string dstName) { ReorderApp(srcName, dstName); }
@@ -635,6 +735,7 @@ namespace DewDock.UI
             if (s < 0 || d < 0 || s == d) return;
             string it = _archiveOrder[s]; _archiveOrder.RemoveAt(s); _archiveOrder.Insert(d, it);
             ListFileStore.WriteLines(_archiveOrderPath, "DewDock Archive Apps Order", _archiveOrder);
+            _archiveDirty = true;
         }
 
         public void MoveArchiveItemToTop(string name)
@@ -643,6 +744,7 @@ namespace DewDock.UI
             if (s <= 0) return;
             string it = _archiveOrder[s]; _archiveOrder.RemoveAt(s); _archiveOrder.Insert(0, it);
             ListFileStore.WriteLines(_archiveOrderPath, "DewDock Archive Apps Order", _archiveOrder);
+            _archiveDirty = true;
         }
 
         public void ReorderFolderItem(string srcName, string dstName)
@@ -652,6 +754,7 @@ namespace DewDock.UI
             if (s < 0 || d < 0 || s == d) return;
             string it = _folderOrder[s]; _folderOrder.RemoveAt(s); _folderOrder.Insert(d, it);
             ListFileStore.WriteLines(_folderOrderPath, "DewDock Desktop Folders Order", _folderOrder);
+            _foldersDirty = true;
         }
 
         public void MoveFolderItemToTop(string name)
@@ -660,6 +763,7 @@ namespace DewDock.UI
             if (s <= 0) return;
             string it = _folderOrder[s]; _folderOrder.RemoveAt(s); _folderOrder.Insert(0, it);
             ListFileStore.WriteLines(_folderOrderPath, "DewDock Desktop Folders Order", _folderOrder);
+            _foldersDirty = true;
         }
 
         public void PromoteArchiveItemToDock(DockItemData item, string insertBeforeApp = null)
@@ -694,6 +798,7 @@ namespace DewDock.UI
                     idx = _customOrder.FindIndex(x => string.Equals(x, insertBeforeApp, StringComparison.OrdinalIgnoreCase));
                 if (idx >= 0) _customOrder.Insert(idx, item.Name);
                 else _customOrder.Insert(Math.Min(Config.VisibleCount, _customOrder.Count), item.Name);
+                _archiveDirty = true;
                 SaveLists();
                 PopulateItems(true);
             }
@@ -731,6 +836,7 @@ namespace DewDock.UI
                 else _archiveOrder.Insert(0, item.Name);
 
                 ListFileStore.WriteLines(_archiveOrderPath, "DewDock Archive Apps Order", _archiveOrder);
+            _archiveDirty = true;
                 SaveLists();
                 PopulateItems(true);
             }
@@ -1208,6 +1314,30 @@ namespace DewDock.UI
 
         private double ItemSlotWidth { get { return Config.IconSize + 14.0; } }
 
+        private DockItemData ResolveLeftPinnedSlot2(string taskmgrExe)
+        {
+            string spec = (Config.LeftPinnedApp2 ?? "").Trim();
+            if (!string.IsNullOrEmpty(spec) && !string.Equals(spec, "TASKMGR", StringComparison.OrdinalIgnoreCase))
+            {
+                string exp = Environment.ExpandEnvironmentVariables(spec);
+                if (File.Exists(exp) || Directory.Exists(exp))
+                {
+                    string nm = Directory.Exists(exp) ? Path.GetFileName(exp.TrimEnd('\\')) : Path.GetFileNameWithoutExtension(exp);
+                    _activePinnedSlot2Name = nm;
+                    return new DockItemData { Name = nm, DisplayName = GetAlias(nm), FullPath = exp, SpecialAction = "PINNED2_CUSTOM", Icon = ShellIconHelper.GetHighResIcon(exp, 256) };
+                }
+                var match = _allDiscoveredApps.FirstOrDefault(a => string.Equals(a.Name, spec, StringComparison.OrdinalIgnoreCase))
+                    ?? GetLaunchpadArchiveApps().FirstOrDefault(a => string.Equals(a.Name, spec, StringComparison.OrdinalIgnoreCase));
+                if (match != null)
+                {
+                    _activePinnedSlot2Name = match.Name;
+                    return new DockItemData { Name = match.Name, DisplayName = match.DisplayName, FullPath = match.FullPath, SpecialAction = "PINNED2_CUSTOM", Icon = match.Icon };
+                }
+            }
+            _activePinnedSlot2Name = "";
+            return new DockItemData { Name = "任务管理器", FullPath = taskmgrExe, SpecialAction = "TASKMGR", Icon = ShellIconHelper.GetHighResIcon(taskmgrExe, 256) };
+        }
+
         public void PopulateItems(bool preserveScroll = false)
         {
             double prevOffset = _scroller.HorizontalOffset;
@@ -1219,15 +1349,19 @@ namespace DewDock.UI
             string explorerExe = Path.Combine(winDir, "explorer.exe");
             string taskmgrExe = Path.Combine(winDir, @"System32\Taskmgr.exe");
 
-            foreach (var it in new[] {
-                new DockItemData { Name = "文件资源管理器", FullPath = explorerExe, SpecialAction = "EXPLORER", Icon = ShellIconHelper.GetHighResIcon(explorerExe, 256) },
-                new DockItemData { Name = "任务管理器", FullPath = taskmgrExe, SpecialAction = "TASKMGR", Icon = ShellIconHelper.GetHighResIcon(taskmgrExe, 256) }
-            }) _leftPanel.Children.Add(CreateDockIconVisual(it, false));
-
             _allDiscoveredApps = DiscoverApps();
             _customOrder = _allDiscoveredApps.Select(a => a.Name).ToList();
 
-            var apps = _allDiscoveredApps.Where(a => !_hiddenApps.Contains(a.Name)).ToList();
+            var pin2 = ResolveLeftPinnedSlot2(taskmgrExe);
+            foreach (var it in new[] {
+                new DockItemData { Name = "文件资源管理器", FullPath = explorerExe, SpecialAction = "EXPLORER", Icon = ShellIconHelper.GetHighResIcon(explorerExe, 256) },
+                pin2
+            }) _leftPanel.Children.Add(CreateDockIconVisual(it, false));
+
+            var apps = _allDiscoveredApps.Where(a =>
+                !_hiddenApps.Contains(a.Name) &&
+                (string.IsNullOrEmpty(_activePinnedSlot2Name) || !string.Equals(a.Name, _activePinnedSlot2Name, StringComparison.OrdinalIgnoreCase))
+            ).ToList();
             if (Config.FrequentOnly && apps.Count > Config.VisibleCount) apps = apps.Take(Config.VisibleCount).ToList();
             _visibleScrollApps = apps;
 
@@ -1462,6 +1596,10 @@ namespace DewDock.UI
                 };
                 slot.MouseRightButtonUp += (s, e) => { ShowAppleAppPopover(item, e.GetPosition(this)); e.Handled = true; };
             }
+            else if (item.SpecialAction == "PINNED2_CUSTOM" || item.SpecialAction == "TASKMGR")
+            {
+                slot.MouseRightButtonUp += (s, e) => { ShowPinnedSlot2Popover(item, e.GetPosition(this)); e.Handled = true; };
+            }
 
             slot.MouseLeftButtonUp += (s, e) =>
             {
@@ -1474,6 +1612,28 @@ namespace DewDock.UI
                 e.Handled = true;
             };
             return slot;
+        }
+
+        private void ShowPinnedSlot2Popover(DockItemData item, Point clickPt)
+        {
+            HideTooltip();
+            var pop = new Window { WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ShowInTaskbar = false, ResizeMode = ResizeMode.NoResize, Topmost = true, SizeToContent = SizeToContent.WidthAndHeight, FontFamily = AppleTheme.FontCN };
+            bool closed = false; Action closePop = () => { if (!closed) { closed = true; try { pop.Close(); } catch { } } };
+            var card = new Border { Width = 250, CornerRadius = new CornerRadius(15), Background = AppleTheme.PanelBg, BorderBrush = AppleTheme.BorderRim, BorderThickness = new Thickness(1), Margin = new Thickness(12), Padding = new Thickness(6), Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Opacity = AppleTheme.IsLight ? 0.25 : 0.55, Color = Colors.Black } };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock { Text = item.Label, FontFamily = AppleTheme.FontCN, FontSize = 12.2, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary, Margin = new Thickness(10, 5, 10, 6), TextTrimming = TextTrimming.CharacterEllipsis });
+            sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 0, 6, 4) });
+            sp.Children.Add(AppleTheme.MakeActionRow("▶", Config.FocusRunningApp ? "打开 / 切回窗口" : "打开应用", "", () => { closePop(); LaunchItem(item, false, false); }));
+            sp.Children.Add(AppleTheme.MakeActionRow("🛡", "以管理员身份运行", "Ctrl+Shift", () => { closePop(); LaunchItem(item, true, true); }, accent: true));
+            if (item.SpecialAction == "PINNED2_CUSTOM")
+                sp.Children.Add(AppleTheme.MakeActionRow("↩", "恢复为任务管理器", "", () => { closePop(); SetLeftPinnedApp2(""); }));
+            card.Child = sp; pop.Content = card;
+            pop.Deactivated += (s, e) => closePop();
+            pop.KeyDown += (s, e) => { if (e.Key == Key.Escape) closePop(); };
+            pop.Show();
+            pop.Left = Math.Max(16, Math.Min(SystemParameters.PrimaryScreenWidth - pop.ActualWidth - 16, Left + clickPt.X - pop.ActualWidth / 2.0));
+            pop.Top = Math.Max(24, Top - pop.ActualHeight + 24);
+            pop.Activate();
         }
 
         private void ShowAppleAppPopover(DockItemData item, Point clickPt)
@@ -1500,10 +1660,10 @@ namespace DewDock.UI
             sp.Children.Add(AppleTheme.MakeActionRow("⤒", "置顶到第 1 位", "", () => { closePop(); MoveAppToTop(item.Name); }));
             sp.Children.Add(AppleTheme.MakeActionRow("←", "向左移一位", "", () => { closePop(); MoveVisibleAppBy(item.Name, -1); }));
             sp.Children.Add(AppleTheme.MakeActionRow("→", "向右移一位", "", () => { closePop(); MoveVisibleAppBy(item.Name, +1); }));
-            sp.Children.Add(AppleTheme.MakeActionRow("★", "打开排序管理器...", "", () => { closePop(); OpenOrderManager(); }));
+            sp.Children.Add(AppleTheme.MakeActionRow("★", "图标排序", "", () => { closePop(); OpenOrderManager(); }));
             sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
-            sp.Children.Add(AppleTheme.MakeActionRow("✎", "重命名显示名称...", "", () => { closePop(); PromptRenameItem(item); }));
-            sp.Children.Add(AppleTheme.MakeActionRow("👁", "仅在启动台显示（从 Dock 隐藏）", "", () => { closePop(); DemoteCommonItemToArchive(item, removeFromGroups: false); }));
+            sp.Children.Add(AppleTheme.MakeActionRow("✎", "重命名", "", () => { closePop(); PromptRenameItem(item); }));
+            sp.Children.Add(AppleTheme.MakeActionRow("👁", "仅在启动台显示", "", () => { closePop(); DemoteCommonItemToArchive(item, removeFromGroups: false); }));
             if (!string.IsNullOrEmpty(item.FullPath))
                 sp.Children.Add(AppleTheme.MakeActionRow("📂", "打开文件位置", "", () => { closePop(); try { Process.Start("explorer.exe", "/select,\"" + item.FullPath + "\""); } catch { } }));
 

@@ -18,6 +18,7 @@ namespace DewDock.Core
         public bool ShowBackdropPill = false;
         public double ReflectionOpacity = 0.76;
         public double ScrollBarSensitivity = 0.70; // 0.25 ~ 2.50 (lower = finer control)
+        public string LeftPinnedApp2 = "";         // Optional shortcut path or app name replacing Task Manager on left slot 2
 
         // Built-in Desktop Clock settings (zero Rainmeter dependency!)
         public bool ShowClock = true;
@@ -28,8 +29,9 @@ namespace DewDock.Core
         public string ClockDateLocale = "EN";     // "EN" or "ZH"
         public bool ClockLocked = true;           // true = click-through & immovable!
 
-        // Theme ("Dark" or "Light")
+        // Theme & Typography ("LiquidGlass", "MonoCoral", "PastelBento", "IrisMist", "Dark", "Light")
         public string Theme = "Dark";
+        public string FontPreset = "Soft";        // "Soft" (Noto/DengXian), "Rounded" (YouYuan), "Classic" (YaHei)
 
         // General behavior
         public bool FocusRunningApp = true;       // true = click focuses existing window (Shift+Click opens new); false = always launch new
@@ -63,6 +65,7 @@ namespace DewDock.Core
                         case "ShowBackdropPill": bool.TryParse(v, out cfg.ShowBackdropPill); break;
                         case "ReflectionOpacity": double.TryParse(v, out cfg.ReflectionOpacity); break;
                         case "ScrollBarSensitivity": double.TryParse(v, out cfg.ScrollBarSensitivity); break;
+                        case "LeftPinnedApp2": cfg.LeftPinnedApp2 = v; break;
                         case "ShowClock": bool.TryParse(v, out cfg.ShowClock); break;
                         case "ClockCenterXPercent": double.TryParse(v, out cfg.ClockCenterXPercent); break;
                         case "ClockTopPercent": double.TryParse(v, out cfg.ClockTopPercent); break;
@@ -71,6 +74,7 @@ namespace DewDock.Core
                         case "ClockDateLocale": cfg.ClockDateLocale = v; break;
                         case "ClockLocked": bool.TryParse(v, out cfg.ClockLocked); break;
                         case "Theme": cfg.Theme = v; break;
+                        case "FontPreset": cfg.FontPreset = v; break;
                         case "FocusRunningApp": bool.TryParse(v, out cfg.FocusRunningApp); break;
                         case "AutoHideTaskbar": bool.TryParse(v, out cfg.AutoHideTaskbar); break;
                         case "HideDesktopIcons": bool.TryParse(v, out cfg.HideDesktopIcons); break;
@@ -100,6 +104,7 @@ namespace DewDock.Core
                 sb.AppendLine("ShowBackdropPill=" + ShowBackdropPill);
                 sb.AppendLine("ReflectionOpacity=" + ReflectionOpacity);
                 sb.AppendLine("ScrollBarSensitivity=" + ScrollBarSensitivity.ToString("F2"));
+                sb.AppendLine("LeftPinnedApp2=" + (LeftPinnedApp2 ?? ""));
                 sb.AppendLine("ShowClock=" + ShowClock);
                 sb.AppendLine("ClockCenterXPercent=" + ClockCenterXPercent.ToString("F3"));
                 sb.AppendLine("ClockTopPercent=" + ClockTopPercent.ToString("F3"));
@@ -107,7 +112,8 @@ namespace DewDock.Core
                 sb.AppendLine("ClockWeight=" + ClockWeight);
                 sb.AppendLine("ClockDateLocale=" + ClockDateLocale);
                 sb.AppendLine("ClockLocked=" + ClockLocked);
-                sb.AppendLine("Theme=" + Theme);
+                sb.AppendLine("Theme=" + (Theme ?? "Dark"));
+                sb.AppendLine("FontPreset=" + (FontPreset ?? "Soft"));
                 sb.AppendLine("FocusRunningApp=" + FocusRunningApp);
                 sb.AppendLine("AutoHideTaskbar=" + AutoHideTaskbar);
                 sb.AppendLine("HideDesktopIcons=" + HideDesktopIcons);

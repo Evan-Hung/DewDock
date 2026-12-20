@@ -17,35 +17,39 @@ using Path = System.IO.Path;
 namespace DewDock.UI
 {
     /// <summary>
-    /// macOS Launchpad + iOS App Library hybrid launcher:
-    /// - New Pending Apps ("新装软件 · 待分类", auto-shown when newly installed apps exist)
-    /// - Common Apps ("常用软件", 1:1 live-synced with Dock bar order)
-    /// - Unlimited Custom User Groups (create via "+ 新建分组", Shift+Drag icon onto icon like iPhone, or right-click)
-    /// - Archive Box ("不常用软件收纳箱", drag directly into Common/Group to promote into Dock)
-    /// - Desktop Folders ("桌面文件夹", auto-discovered and drag-reorderable)
+    /// Fast, warm-cached multi-style Launchpad (macOS Launchpad + iOS App Library hybrid).
+    /// Supports 6 visual styles: LiquidGlass, MonoCoral, PastelBento, IrisMist, Dark, Light.
+    /// Zero per-tile DropShadowEffect shaders -> instant open & smooth 60fps scrolling.
     /// </summary>
     public class LaunchpadWindow : Window
     {
         private readonly DockWindow _dock;
         private StackPanel _sectionsHost;
+        private ScrollViewer _scroller;
         private TextBox _searchBox;
         private TextBlock _searchPlaceholder;
         private Border _tabsContainer;
+        private StackPanel _sidebarNavHost;
         private TextBlock _countBadge;
 
         private string _activeFilter = "ALL"; // ALL, COMMON, GROUPS, ARCHIVE, FOLDER
         private string _searchQuery = "";
-        private bool _closing = false;
+        private string _builtStyle = "";
+        private string _builtFont = "";
+        private bool _dataDirty = true;
+        private bool _forceDestroy = false;
         private bool _suppressAutoClose = false;
+        private readonly bool _previewOnly;
 
         private Point _dragStartPt;
         private string _dragCat = null;
         private string _dragName = null;
         private bool _wasDragged = false;
 
-        public LaunchpadWindow(DockWindow dock)
+        public LaunchpadWindow(DockWindow dock, bool previewOnly = false)
         {
             _dock = dock;
+            _previewOnly = previewOnly;
             Title = "DewDock 应用启动台";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -54,109 +58,160 @@ namespace DewDock.UI
             ResizeMode = ResizeMode.NoResize;
             Topmost = true;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            FontFamily = AppleTheme.FontCN;
 
             double sw = SystemParameters.PrimaryScreenWidth;
             double sh = SystemParameters.PrimaryScreenHeight;
-            Width = Math.Max(820, Math.Min(1164, sw - 90));
-            Height = Math.Max(560, Math.Min(800, sh - 104));
+            Width = Math.Max(860, Math.Min(1168, sw - 90));
+            Height = Math.Max(580, Math.Min(804, sh - 104));
 
-            BuildUI();
+            RebuildChromeIfNeeded(force: true);
             RebuildSections();
+
+            if (previewOnly) return;
 
             KeyDown += (s, e) => { if (e.Key == Key.Escape) SafeClose(); };
             Deactivated += (s, e) => { if (!_suppressAutoClose) SafeClose(); };
+            Closing += (s, e) =>
+            {
+                if (!_forceDestroy)
+                {
+                    e.Cancel = true;
+                    Hide();
+                }
+            };
+        }
+
+        public void InvalidateData()
+        {
+            _dataDirty = true;
+            if (IsVisible)
+            {
+                RebuildChromeIfNeeded(force: false);
+                RebuildSections();
+            }
+        }
+
+        public void PrepareAndShow()
+        {
+            bool chromeChanged = RebuildChromeIfNeeded(force: false);
+            if (_dataDirty || chromeChanged)
+            {
+                RebuildSections();
+            }
+            if (!IsVisible)
+            {
+                // Keep centered nicely when reopened
+                double sw = SystemParameters.PrimaryScreenWidth;
+                double sh = SystemParameters.PrimaryScreenHeight;
+                Left = Math.Max(16, (sw - Width) / 2.0);
+                Top = Math.Max(20, (sh - Height) / 2.0);
+                Show();
+            }
+            Activate();
         }
 
         public void SafeClose()
         {
-            if (_closing) return;
-            _closing = true;
+            if (_previewOnly) return;
+            try { Hide(); } catch { }
+        }
+
+        public void ForceClose()
+        {
+            _forceDestroy = true;
             try { Close(); } catch { }
         }
 
-        private void BuildUI()
+        private bool RebuildChromeIfNeeded(bool force)
         {
+            string curStyle = AppleTheme.NormalizeStyle(AppleTheme.CurrentStyle);
+            string curFont = AppleTheme.FontPreset ?? "Soft";
+            if (!force && curStyle == _builtStyle && curFont == _builtFont) return false;
+            _builtStyle = curStyle;
+            _builtFont = curFont;
+            FontFamily = AppleTheme.FontCN;
+            AppleTheme.ApplySoftTypography(this);
+            _sidebarNavHost = null;
+            _tabsContainer = null;
+
+            if (AppleTheme.UseLeftSidebar || AppleTheme.NormalizeStyle(AppleTheme.CurrentStyle) == "MaterialYou")
+                BuildSidebarUI(curStyle);
+            else
+                BuildGlassTopBarUI(curStyle);
+
+            _dataDirty = true;
+            return true;
+        }
+
+        // ============================================================
+        // Layout 1: Floating Top-Bar Glass (LiquidGlass / IrisMist / Dark / Light)
+        // ============================================================
+        private void BuildGlassTopBarUI(string style)
+        {
+            double cr = (style == "LiquidGlass" || style == "IrisMist") ? 26.0 : 24.0;
             var outer = new Border
             {
-                CornerRadius = new CornerRadius(24),
+                CornerRadius = new CornerRadius(cr),
                 Background = AppleTheme.PanelBg,
                 BorderBrush = AppleTheme.BorderRim,
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(style == "LiquidGlass" || style == "IrisMist" ? 1.25 : 1.0),
                 Margin = new Thickness(16),
-                Padding = new Thickness(24, 18, 24, 18),
-                Effect = new DropShadowEffect { BlurRadius = 34, ShadowDepth = 10, Opacity = 0.56, Color = Colors.Black }
+                ClipToBounds = true,
+                Effect = new DropShadowEffect { BlurRadius = 20, ShadowDepth = 6, Opacity = AppleTheme.IsLight ? 0.20 : 0.44, Color = Colors.Black }
             };
 
-            var root = new Grid();
+            var shellGrid = new Grid();
+            if (AppleTheme.ShowAmbientOrbs) shellGrid.Children.Add(CreateAmbientOrbLayer(style, cr));
+
+            // Specular inner top-edge light streak for LiquidGlass / IrisMist
+            if (style == "LiquidGlass" || style == "IrisMist")
+            {
+                var rim = new Border
+                {
+                    CornerRadius = new CornerRadius(cr - 1),
+                    BorderThickness = new Thickness(0, 1.2, 0, 0),
+                    BorderBrush = new LinearGradientBrush(
+                        Color.FromArgb(style == "LiquidGlass" ? (byte)115 : (byte)220, 255, 255, 255),
+                        Color.FromArgb(0, 255, 255, 255),
+                        new Point(0, 0), new Point(0.85, 0)),
+                    IsHitTestVisible = false
+                };
+                shellGrid.Children.Add(rim);
+            }
+
+            var root = new Grid { Margin = new Thickness(24, 18, 24, 18) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            // --- Row 0: Top Header ---
-            var header = new Grid { Margin = new Thickness(2, 0, 2, 12), Background = Brushes.Transparent };
+            // Row 0: Header
+            var header = new Grid { Margin = new Thickness(2, 0, 2, 13), Background = Brushes.Transparent };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            // Brand + Count Badge (Left)
             var leftTitle = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            leftTitle.Children.Add(new Ellipse { Width = 10, Height = 10, Fill = AppleTheme.AppleBlue, Margin = new Thickness(0, 1, 9, 0) });
+            leftTitle.Children.Add(new Ellipse { Width = 10, Height = 10, Fill = AppleTheme.Accent, Margin = new Thickness(0, 1, 9, 0) });
             leftTitle.Children.Add(new TextBlock
             {
-                Text = "应用启动台", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary, VerticalAlignment = VerticalAlignment.Center
+                Text = "应用启动台", FontSize = 16.5, FontWeight = FontWeights.SemiBold,
+                Foreground = AppleTheme.TextPrimary, VerticalAlignment = VerticalAlignment.Center
             });
             _countBadge = new TextBlock
             {
-                Text = "", FontSize = 11.5, Foreground = AppleTheme.TextSecondary, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 2, 0, 0)
+                Text = "", FontSize = 11.4, Foreground = AppleTheme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 2, 0, 0)
             };
             leftTitle.Children.Add(_countBadge);
             Grid.SetColumn(leftTitle, 0);
             header.Children.Add(leftTitle);
 
-            // Spotlight-style Search Pill (Center)
-            var searchBorder = new Border
-            {
-                Width = 310, Height = 34, CornerRadius = new CornerRadius(17),
-                Background = AppleTheme.CardBg, BorderBrush = AppleTheme.SubtleLine, BorderThickness = new Thickness(1),
-                Padding = new Thickness(14, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center
-            };
-            var searchGrid = new Grid();
-            _searchPlaceholder = new TextBlock
-            {
-                Text = "搜索全部软件、分组、仅启动台或文件夹...", FontSize = 12.2, Foreground = AppleTheme.TextSecondary,
-                VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
-            };
-            _searchBox = new TextBox
-            {
-                Background = Brushes.Transparent, BorderThickness = new Thickness(0),
-                Foreground = AppleTheme.TextPrimary, CaretBrush = AppleTheme.AppleBlue,
-                FontFamily = AppleTheme.FontCN, FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center
-            };
-            _searchBox.TextChanged += (s, e) =>
-            {
-                _searchQuery = (_searchBox.Text ?? "").Trim();
-                _searchPlaceholder.Visibility = string.IsNullOrEmpty(_searchQuery) ? Visibility.Visible : Visibility.Collapsed;
-                RebuildSections();
-            };
-            searchBorder.MouseLeftButtonDown += (s, e) => { _searchBox.Focus(); e.Handled = true; };
-            searchGrid.Children.Add(_searchPlaceholder);
-            searchGrid.Children.Add(_searchBox);
-            searchBorder.Child = searchGrid;
+            var searchBorder = CreateSearchPill(318);
             Grid.SetColumn(searchBorder, 1);
             header.Children.Add(searchBorder);
 
-            // Right Action Buttons (+ 新建分组, + 添加软件, Close X)
             var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-            var newGrpBtn = MakeMiniPillButton("+ 新建分组", () =>
-            {
-                string name = PromptGroupName("新建软件分组", "", null);
-                if (!string.IsNullOrWhiteSpace(name))
-                {
-                    _dock.CreateGroup(name);
-                    RebuildSections();
-                }
-            }, accent: true);
+            var newGrpBtn = MakeMiniPillButton("+ 新建分组", OpenNewGroupDialog, accent: true);
             newGrpBtn.Margin = new Thickness(0, 0, 8, 0);
             rightBtns.Children.Add(newGrpBtn);
 
@@ -165,97 +220,402 @@ namespace DewDock.UI
             addBtn.Margin = new Thickness(0, 0, 10, 0);
             rightBtns.Children.Add(addBtn);
 
-            var closeBtn = new Border
-            {
-                Width = 28, Height = 28, CornerRadius = new CornerRadius(14),
-                Background = new SolidColorBrush(Color.FromArgb(65, 160, 170, 185)),
-                Cursor = Cursors.Hand, ToolTip = "关闭启动台 (Esc)",
-                Child = new TextBlock { Text = "✕", FontSize = 12.5, Foreground = AppleTheme.TextPrimary, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
-            };
-            closeBtn.MouseEnter += (s, e) => { closeBtn.Background = AppleTheme.AppleRed; ((TextBlock)closeBtn.Child).Foreground = Brushes.White; };
-            closeBtn.MouseLeave += (s, e) => { closeBtn.Background = new SolidColorBrush(Color.FromArgb(65, 160, 170, 185)); ((TextBlock)closeBtn.Child).Foreground = AppleTheme.TextPrimary; };
-            closeBtn.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
-            closeBtn.MouseLeftButtonUp += (s, e) => { SafeClose(); e.Handled = true; };
+            var closeBtn = CreateCloseButton(isLight: AppleTheme.IsLight);
             rightBtns.Children.Add(closeBtn);
             Grid.SetColumn(rightBtns, 2);
             header.Children.Add(rightBtns);
 
-            header.MouseLeftButtonDown += (s, e) =>
-            {
-                if (e.Handled || e.ChangedButton != MouseButton.Left || e.ButtonState != MouseButtonState.Pressed) return;
-                DependencyObject cur = e.OriginalSource as DependencyObject;
-                while (cur != null && cur != header)
-                {
-                    if (cur == rightBtns || cur == searchBorder) return;
-                    cur = (cur is Visual || cur is System.Windows.Media.Media3D.Visual3D)
-                        ? VisualTreeHelper.GetParent(cur)
-                        : LogicalTreeHelper.GetParent(cur);
-                }
-                try { DragMove(); } catch { }
-            };
-
+            AttachSafeDragMove(header, rightBtns, searchBorder);
             Grid.SetRow(header, 0);
             root.Children.Add(header);
 
-            // --- Row 1: Category Filter Bar + Drag Tip ---
+            // Row 1: Category Filter Bar + Drag Tip
             var tabRow = new Grid { Margin = new Thickness(2, 0, 2, 12) };
             tabRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             tabRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            _tabsContainer = new Border { Width = 544 };
+            _tabsContainer = new Border { Width = 548 };
             Grid.SetColumn(_tabsContainer, 0);
             tabRow.Children.Add(_tabsContainer);
 
             var hintText = new TextBlock
             {
-                Text = "直接拖拽调序/跨区归类 · 按住 Shift 拖到另一图标上可像 iPhone 一样叠放建组",
+                Text = "拖拽调序 · Shift 叠放建组 · 右键可仅启动台",
                 FontSize = 11.2, Foreground = AppleTheme.TextSecondary,
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(12, 0, 2, 0)
             };
             Grid.SetColumn(hintText, 1);
             tabRow.Children.Add(hintText);
-
             Grid.SetRow(tabRow, 1);
             root.Children.Add(tabRow);
 
-            // --- Row 2: Scrollable Multi-Category Grid ---
+            // Row 2: Scrollable Multi-Category Sections
             _sectionsHost = new StackPanel { Margin = new Thickness(0, 2, 4, 8) };
-            var scroller = new ScrollViewer
+            _scroller = new ScrollViewer
             {
                 Content = _sectionsHost,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 PanningMode = PanningMode.VerticalOnly
             };
-            Grid.SetRow(scroller, 2);
-            root.Children.Add(scroller);
+            AppleTheme.ApplyThinScrollbar(_scroller);
+            Grid.SetRow(_scroller, 2);
+            root.Children.Add(_scroller);
 
-            outer.Child = root;
+            shellGrid.Children.Add(root);
+            outer.Child = shellGrid;
             Content = outer;
+        }
+
+        // ============================================================
+        // Layout 2: Modern Floating Left-Sidebar Rail (MonoCoral / PastelBento)
+        // Inspired by 灯野鹿设计 (minimal charcoal rail + coral) & 跟肉肉学数据分析 (soft pastel bento)
+        // ============================================================
+        private void BuildSidebarUI(string style)
+        {
+            bool isDarkRail = (style == "MonoCoral");
+            bool isM3 = (style == "MaterialYou");
+            var outer = new Border
+            {
+                CornerRadius = new CornerRadius(24),
+                Background = AppleTheme.PanelBg,
+                BorderBrush = AppleTheme.BorderRim,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(16),
+                Padding = isM3 ? new Thickness(10, 14, 18, 14) : new Thickness(14),
+                Effect = new DropShadowEffect { BlurRadius = 20, ShadowDepth = 6, Opacity = 0.18, Color = Colors.Black }
+            };
+
+            var shellGrid = new Grid();
+            shellGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(isM3 ? 212 : 204) });
+            shellGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            shellGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            // --- Left Navigation Rail (Chrome Settings flat white OR MonoCoral dark rail!) ---
+            var rail = new Border
+            {
+                CornerRadius = new CornerRadius(isM3 ? 0 : 19),
+                Background = AppleTheme.SidebarBg,
+                BorderBrush = (isDarkRail || isM3) ? null : AppleTheme.SubtleLine,
+                BorderThickness = (isDarkRail || isM3) ? new Thickness(0) : new Thickness(1),
+                Padding = isM3 ? new Thickness(0, 8, 8, 8) : new Thickness(14, 18, 14, 14)
+            };
+            var railGrid = new Grid();
+            railGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            railGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            railGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            // Brand header on rail
+            var brandRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 20) };
+            var logoPill = new Border
+            {
+                Width = 30, Height = 30, CornerRadius = new CornerRadius(10),
+                Background = AppleTheme.Accent, Margin = new Thickness(0, 0, 10, 0),
+                Child = new TextBlock { Text = "⊞", FontSize = 14, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            };
+            var brandText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            brandText.Children.Add(new TextBlock
+            {
+                Text = "DewDock", FontSize = 14.5, FontWeight = FontWeights.SemiBold,
+                Foreground = AppleTheme.SidebarText
+            });
+            brandText.Children.Add(new TextBlock
+            {
+                Text = AppleTheme.StyleDisplayName + " · 启动台", FontSize = 10.2,
+                Foreground = AppleTheme.SidebarSubText, Margin = new Thickness(0, 1, 0, 0)
+            });
+            brandRow.Children.Add(logoPill);
+            brandRow.Children.Add(brandText);
+            AttachSafeDragMove(brandRow);
+            Grid.SetRow(brandRow, 0);
+            railGrid.Children.Add(brandRow);
+
+            // Category nav list
+            _sidebarNavHost = new StackPanel { Orientation = Orientation.Vertical };
+            Grid.SetRow(_sidebarNavHost, 1);
+            railGrid.Children.Add(_sidebarNavHost);
+
+            // Bottom quick action buttons inside rail
+            var railFooter = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 10, 0, 0) };
+            var newGrpRail = MakeRailActionButton("+ 新建分组", OpenNewGroupDialog, isDarkRail, primary: true);
+            newGrpRail.Margin = new Thickness(0, 0, 0, 7);
+            railFooter.Children.Add(newGrpRail);
+
+            Border addRail = null;
+            addRail = MakeRailActionButton("+ 添加软件 ▾", () => ShowAddSoftwareMenu(addRail), isDarkRail, primary: false);
+            railFooter.Children.Add(addRail);
+            Grid.SetRow(railFooter, 2);
+            railGrid.Children.Add(railFooter);
+
+            rail.Child = railGrid;
+            Grid.SetColumn(rail, 0);
+            shellGrid.Children.Add(rail);
+
+            // --- Right Main Workspace ---
+            var rightArea = new Grid();
+            rightArea.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            rightArea.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            var header = new Grid { Margin = new Thickness(4, 2, 2, 14), Background = Brushes.Transparent };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var headingStack = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
+            headingStack.Children.Add(new TextBlock
+            {
+                Text = "应用工作台", FontSize = 18.5, FontWeight = FontWeights.SemiBold,
+                Foreground = AppleTheme.TextPrimary
+            });
+            _countBadge = new TextBlock
+            {
+                Text = "", FontSize = 11.4, Foreground = AppleTheme.TextSecondary,
+                Margin = new Thickness(1, 2, 0, 0)
+            };
+            headingStack.Children.Add(_countBadge);
+            Grid.SetColumn(headingStack, 0);
+            header.Children.Add(headingStack);
+
+            var searchBorder = CreateSearchPill(292);
+            searchBorder.Margin = new Thickness(0, 0, 12, 0);
+            Grid.SetColumn(searchBorder, 1);
+            header.Children.Add(searchBorder);
+
+            var closeBtn = CreateCloseButton(isLight: true);
+            Grid.SetColumn(closeBtn, 2);
+            header.Children.Add(closeBtn);
+
+            AttachSafeDragMove(header, searchBorder, closeBtn);
+            Grid.SetRow(header, 0);
+            rightArea.Children.Add(header);
+
+            _sectionsHost = new StackPanel { Margin = new Thickness(0, 2, 4, 8) };
+            _scroller = new ScrollViewer
+            {
+                Content = _sectionsHost,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                PanningMode = PanningMode.VerticalOnly
+            };
+            AppleTheme.ApplyThinScrollbar(_scroller);
+            Grid.SetRow(_scroller, 1);
+            rightArea.Children.Add(_scroller);
+
+            Grid.SetColumn(rightArea, 2);
+            shellGrid.Children.Add(rightArea);
+
+            outer.Child = shellGrid;
+            Content = outer;
+        }
+
+        private UIElement CreateAmbientOrbLayer(string style, double cornerRadius)
+        {
+            var layer = new Canvas { IsHitTestVisible = false, ClipToBounds = true };
+            if (style == "LiquidGlass")
+            {
+                // Soft luminous dusty-rose & cool indigo glow orbs behind dark glass (zero BlurEffect cost!)
+                var orb1 = new Ellipse
+                {
+                    Width = 520, Height = 520,
+                    Fill = new RadialGradientBrush(Color.FromArgb(62, 232, 162, 168), Color.FromArgb(0, 232, 162, 168))
+                };
+                Canvas.SetLeft(orb1, Width - 380); Canvas.SetTop(orb1, -180);
+
+                var orb2 = new Ellipse
+                {
+                    Width = 560, Height = 560,
+                    Fill = new RadialGradientBrush(Color.FromArgb(52, 118, 128, 240), Color.FromArgb(0, 118, 128, 240))
+                };
+                Canvas.SetLeft(orb2, -140); Canvas.SetTop(orb2, Height - 360);
+
+                var orb3 = new Ellipse
+                {
+                    Width = 380, Height = 380,
+                    Fill = new RadialGradientBrush(Color.FromArgb(30, 180, 145, 225), Color.FromArgb(0, 180, 145, 225))
+                };
+                Canvas.SetLeft(orb3, Width * 0.34); Canvas.SetTop(orb3, 90);
+
+                layer.Children.Add(orb1); layer.Children.Add(orb2); layer.Children.Add(orb3);
+            }
+            else if (style == "IrisMist")
+            {
+                var orb1 = new Ellipse
+                {
+                    Width = 580, Height = 580,
+                    Fill = new RadialGradientBrush(Color.FromArgb(95, 194, 186, 255), Color.FromArgb(0, 194, 186, 255))
+                };
+                Canvas.SetLeft(orb1, Width - 420); Canvas.SetTop(orb1, -160);
+
+                var orb2 = new Ellipse
+                {
+                    Width = 540, Height = 540,
+                    Fill = new RadialGradientBrush(Color.FromArgb(88, 255, 206, 214), Color.FromArgb(0, 255, 206, 214))
+                };
+                Canvas.SetLeft(orb2, -120); Canvas.SetTop(orb2, Height - 360);
+
+                var orb3 = new Ellipse
+                {
+                    Width = 420, Height = 420,
+                    Fill = new RadialGradientBrush(Color.FromArgb(72, 182, 226, 255), Color.FromArgb(0, 182, 226, 255))
+                };
+                Canvas.SetLeft(orb3, Width * 0.25); Canvas.SetTop(orb3, -80);
+
+                layer.Children.Add(orb1); layer.Children.Add(orb2); layer.Children.Add(orb3);
+            }
+            return layer;
+        }
+
+        private Border CreateSearchPill(double width)
+        {
+            var searchBorder = new Border
+            {
+                Width = width, Height = 36, CornerRadius = new CornerRadius(18),
+                Background = AppleTheme.CardBg,
+                BorderBrush = (AppleTheme.NormalizeStyle(AppleTheme.CurrentStyle) == "LiquidGlass")
+                    ? new SolidColorBrush(Color.FromArgb(70, 255, 232, 236))
+                    : AppleTheme.SubtleLine,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(14, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center
+            };
+            var searchGrid = new Grid();
+            searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+            searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var iconEl = new TextBlock
+            {
+                Text = "⌕", FontSize = 15, Foreground = AppleTheme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Margin = new Thickness(0, -1, 0, 0)
+            };
+            Grid.SetColumn(iconEl, 0);
+            searchGrid.Children.Add(iconEl);
+
+            var boxHost = new Grid();
+            _searchPlaceholder = new TextBlock
+            {
+                Text = "搜索软件、分组或文件夹...", FontSize = 12.2, Foreground = AppleTheme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
+            };
+            _searchBox = new TextBox
+            {
+                Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+                Foreground = AppleTheme.TextPrimary, CaretBrush = AppleTheme.Accent,
+                FontFamily = AppleTheme.FontCN, FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center
+            };
+            _searchBox.Text = _searchQuery;
+            _searchPlaceholder.Visibility = string.IsNullOrEmpty(_searchQuery) ? Visibility.Visible : Visibility.Collapsed;
+            _searchBox.TextChanged += (s, e) =>
+            {
+                _searchQuery = (_searchBox.Text ?? "").Trim();
+                _searchPlaceholder.Visibility = string.IsNullOrEmpty(_searchQuery) ? Visibility.Visible : Visibility.Collapsed;
+                RebuildSections();
+            };
+            boxHost.Children.Add(_searchPlaceholder);
+            boxHost.Children.Add(_searchBox);
+            Grid.SetColumn(boxHost, 1);
+            searchGrid.Children.Add(boxHost);
+
+            searchBorder.MouseLeftButtonDown += (s, e) => { _searchBox.Focus(); e.Handled = true; };
+            searchBorder.Child = searchGrid;
+            return searchBorder;
+        }
+
+        private Border CreateCloseButton(bool isLight)
+        {
+            Brush normalBg = isLight
+                ? new SolidColorBrush(Color.FromArgb(24, 24, 30, 44))
+                : new SolidColorBrush(Color.FromArgb(52, 200, 206, 224));
+            var closeBtn = new Border
+            {
+                Width = 30, Height = 30, CornerRadius = new CornerRadius(15),
+                Background = normalBg,
+                Cursor = Cursors.Hand, ToolTip = "关闭启动台 (Esc)", VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = "✕", FontSize = 12.2, Foreground = AppleTheme.TextPrimary, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            };
+            closeBtn.MouseEnter += (s, e) => { closeBtn.Background = AppleTheme.AppleRed; ((TextBlock)closeBtn.Child).Foreground = Brushes.White; };
+            closeBtn.MouseLeave += (s, e) => { closeBtn.Background = normalBg; ((TextBlock)closeBtn.Child).Foreground = AppleTheme.TextPrimary; };
+            closeBtn.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
+            closeBtn.MouseLeftButtonUp += (s, e) => { SafeClose(); e.Handled = true; };
+            return closeBtn;
+        }
+
+        private void AttachSafeDragMove(FrameworkElement dragSurface, params FrameworkElement[] interactiveChildren)
+        {
+            dragSurface.MouseLeftButtonDown += (s, e) =>
+            {
+                if (e.Handled || e.ChangedButton != MouseButton.Left || e.ButtonState != MouseButtonState.Pressed) return;
+                if (interactiveChildren != null && interactiveChildren.Length > 0)
+                {
+                    DependencyObject cur = e.OriginalSource as DependencyObject;
+                    while (cur != null && cur != dragSurface)
+                    {
+                        foreach (var ch in interactiveChildren)
+                        {
+                            if (cur == ch) return;
+                        }
+                        cur = (cur is Visual || cur is System.Windows.Media.Media3D.Visual3D)
+                            ? VisualTreeHelper.GetParent(cur)
+                            : LogicalTreeHelper.GetParent(cur);
+                    }
+                }
+                try { DragMove(); } catch { }
+            };
+        }
+
+        private Border MakeRailActionButton(string label, Action onClick, bool isDarkRail, bool primary)
+        {
+            Brush normalBg = primary
+                ? AppleTheme.Accent
+                : (isDarkRail ? new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)) : new SolidColorBrush(Color.FromArgb(16, 40, 50, 72)));
+            Brush hoverBg = primary
+                ? new SolidColorBrush(Color.FromArgb(225, AppleTheme.Accent.Color.R, AppleTheme.Accent.Color.G, AppleTheme.Accent.Color.B))
+                : (isDarkRail ? new SolidColorBrush(Color.FromArgb(48, 255, 255, 255)) : new SolidColorBrush(Color.FromArgb(28, 40, 50, 72)));
+            Brush fg = primary ? AppleTheme.AccentFgOnSolid : AppleTheme.SidebarText;
+
+            var btn = new Border
+            {
+                CornerRadius = new CornerRadius(12), Background = normalBg,
+                Padding = new Thickness(12, 9, 12, 9), Cursor = Cursors.Hand,
+                Child = new TextBlock
+                {
+                    Text = label, FontSize = 12.2, FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = fg, HorizontalAlignment = HorizontalAlignment.Center
+                }
+            };
+            btn.MouseEnter += (s, e) => btn.Background = hoverBg;
+            btn.MouseLeave += (s, e) => btn.Background = normalBg;
+            btn.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
+            btn.MouseLeftButtonUp += (s, e) => { if (onClick != null) onClick(); e.Handled = true; };
+            return btn;
         }
 
         private Border MakeMiniPillButton(string label, Action onClick, bool accent = false, bool danger = false)
         {
-            Brush normalBg = accent
-                ? new SolidColorBrush(Color.FromArgb(AppleTheme.IsLight ? (byte)32 : (byte)58, 10, 132, 255))
-                : AppleTheme.CardBg;
-            Brush fg = danger ? AppleTheme.AppleRed : (accent ? (AppleTheme.IsLight ? AppleTheme.AppleBlue : new SolidColorBrush(Color.FromRgb(135, 200, 255))) : AppleTheme.TextPrimary);
+            Brush normalBg = accent ? AppleTheme.AccentSoftBg : AppleTheme.CardBg;
+            Brush fg = danger ? AppleTheme.AppleRed : (accent ? AppleTheme.AccentText : AppleTheme.TextPrimary);
+            Brush bd = accent ? AppleTheme.AccentBorder : AppleTheme.SubtleLine;
             var btn = new Border
             {
                 CornerRadius = new CornerRadius(12),
-                Background = normalBg,
-                BorderBrush = accent ? new SolidColorBrush(Color.FromArgb(120, 10, 132, 255)) : AppleTheme.SubtleLine,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(11, 5, 11, 5),
-                Cursor = Cursors.Hand,
-                Child = new TextBlock { Text = label, FontSize = 11.5, FontWeight = accent ? FontWeights.SemiBold : FontWeights.Normal, Foreground = fg }
+                Background = normalBg, BorderBrush = bd, BorderThickness = new Thickness(1),
+                Padding = new Thickness(11, 5, 11, 5), Cursor = Cursors.Hand,
+                Child = new TextBlock { Text = label, FontSize = 11.4, FontWeight = accent ? FontWeights.SemiBold : FontWeights.Normal, Foreground = fg }
             };
             btn.MouseEnter += (s, e) => btn.Background = AppleTheme.HoverBg;
             btn.MouseLeave += (s, e) => btn.Background = normalBg;
             btn.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
             btn.MouseLeftButtonUp += (s, e) => { if (onClick != null) onClick(); e.Handled = true; };
             return btn;
+        }
+
+        private void OpenNewGroupDialog()
+        {
+            string name = PromptGroupName("新建软件分组", "", null);
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                _dock.CreateGroup(name);
+                RebuildSections();
+            }
         }
 
         private void ShowAddSoftwareMenu(FrameworkElement anchor)
@@ -265,42 +625,37 @@ namespace DewDock.UI
             {
                 WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
                 ShowInTaskbar = false, ResizeMode = ResizeMode.NoResize, Topmost = true,
-                SizeToContent = SizeToContent.WidthAndHeight
+                SizeToContent = SizeToContent.WidthAndHeight, FontFamily = AppleTheme.FontCN
             };
             bool closed = false;
             Action closePop = () =>
             {
-                if (!closed)
-                {
-                    closed = true;
-                    try { pop.Close(); } catch { }
-                    _suppressAutoClose = false;
-                }
+                if (!closed) { closed = true; try { pop.Close(); } catch { } _suppressAutoClose = false; }
             };
 
             var card = new Border
             {
-                Width = 304, CornerRadius = new CornerRadius(15), Background = AppleTheme.PanelBg,
+                Width = 304, CornerRadius = new CornerRadius(16), Background = AppleTheme.PanelBg,
                 BorderBrush = AppleTheme.BorderRim, BorderThickness = new Thickness(1),
                 Margin = new Thickness(12), Padding = new Thickness(6),
-                Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Opacity = 0.55, Color = Colors.Black }
+                Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Opacity = AppleTheme.IsLight ? 0.25 : 0.55, Color = Colors.Black }
             };
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock
             {
-                Text = "选择添加软件的方式", FontFamily = AppleTheme.FontCN, FontSize = 11.5,
+                Text = "选择添加软件的方式", FontFamily = AppleTheme.FontCN, FontSize = 11.4,
                 Foreground = AppleTheme.TextSecondary, Margin = new Thickness(10, 4, 10, 6)
             });
-            sp.Children.Add(AppleTheme.MakeActionRow("⊞", "仅添加到启动台（不上 Dock）", "launchpad_apps", () =>
+            sp.Children.Add(AppleTheme.MakeActionRow("⊞", "仅添加到启动台", "launchpad_apps", () =>
             {
                 closePop(); SafeClose(); _dock.OpenLaunchpadAppsFolder();
             }, accent: true));
-            sp.Children.Add(AppleTheme.MakeActionRow("⭐", "添加到 Dock 与启动台", "custom_apps", () =>
+            sp.Children.Add(AppleTheme.MakeActionRow("★", "添加到 Dock 与启动台", "custom_apps", () =>
             {
                 closePop(); SafeClose(); _dock.OpenCustomAppsFolder();
             }));
             sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
-            sp.Children.Add(AppleTheme.MakeActionRow("📦", "打开不常用软件收纳箱", "archive_apps", () =>
+            sp.Children.Add(AppleTheme.MakeActionRow("▤", "打开收纳箱", "archive_apps", () =>
             {
                 closePop(); SafeClose(); _dock.OpenArchiveAppsFolder();
             }));
@@ -331,30 +686,114 @@ namespace DewDock.UI
             pop.Activate();
         }
 
+        private void BuildSidebarNav(int totalAll, int commonCnt, int groupCnt, int archiveCnt, int folderCnt)
+        {
+            if (_sidebarNavHost == null) return;
+            _sidebarNavHost.Children.Clear();
+            bool isDarkRail = (AppleTheme.NormalizeStyle(AppleTheme.CurrentStyle) == "MonoCoral");
+            bool isM3 = (AppleTheme.NormalizeStyle(AppleTheme.CurrentStyle) == "MaterialYou");
+
+            var navItems = new[]
+            {
+                Tuple.Create("◈", "全部应用", "ALL", totalAll),
+                Tuple.Create("★", "常用软件", "COMMON", commonCnt),
+                Tuple.Create("⊞", "自定义分组", "GROUPS", groupCnt),
+                Tuple.Create("▤", "仅启动台", "ARCHIVE", archiveCnt),
+                Tuple.Create("▣", "桌面文件夹", "FOLDER", folderCnt)
+            };
+
+            foreach (var ni in navItems)
+            {
+                string filterKey = ni.Item3;
+                bool active = string.Equals(_activeFilter, filterKey, StringComparison.OrdinalIgnoreCase);
+                Brush normalBg = active ? AppleTheme.SidebarActiveBg : Brushes.Transparent;
+                Brush hoverBg = active
+                    ? AppleTheme.SidebarActiveBg
+                    : (isDarkRail ? new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)) : new SolidColorBrush(Color.FromArgb(14, 40, 50, 72)));
+                Brush textFg = active ? AppleTheme.SidebarActiveFg : AppleTheme.SidebarText;
+                Brush badgeBg = active
+                    ? (isDarkRail ? new SolidColorBrush(Color.FromArgb(52, 255, 255, 255)) : new SolidColorBrush(Color.FromArgb(30, AppleTheme.Accent.Color.R, AppleTheme.Accent.Color.G, AppleTheme.Accent.Color.B)))
+                    : (isDarkRail ? new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)) : new SolidColorBrush(Color.FromArgb(14, 40, 50, 72)));
+
+                var row = new Border
+                {
+                    CornerRadius = isM3 ? new CornerRadius(0, 20, 20, 0) : new CornerRadius(12), Background = normalBg,
+                    Padding = new Thickness(isM3 ? 16 : 12, 10, 12, 10), Margin = new Thickness(0, 0, isM3 ? 8 : 0, 5),
+                    Cursor = Cursors.Hand
+                };
+                var g = new Grid();
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var ic = new TextBlock { Text = ni.Item1, FontSize = 13, Foreground = textFg, VerticalAlignment = VerticalAlignment.Center };
+                var lbl = new TextBlock
+                {
+                    Text = ni.Item2, FontSize = 12.6, FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = textFg, VerticalAlignment = VerticalAlignment.Center
+                };
+                var cnt = new Border
+                {
+                    CornerRadius = new CornerRadius(8), Background = badgeBg,
+                    Padding = new Thickness(7, 1.5, 7, 1.5), VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock { Text = ni.Item4.ToString(), FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = textFg }
+                };
+                Grid.SetColumn(ic, 0); Grid.SetColumn(lbl, 1); Grid.SetColumn(cnt, 2);
+                g.Children.Add(ic); g.Children.Add(lbl); g.Children.Add(cnt);
+                row.Child = g;
+
+                row.MouseEnter += (s, e) => { if (!active) row.Background = hoverBg; };
+                row.MouseLeave += (s, e) => { if (!active) row.Background = normalBg; };
+                row.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
+                row.MouseLeftButtonUp += (s, e) => { _activeFilter = filterKey; RebuildSections(); e.Handled = true; };
+                _sidebarNavHost.Children.Add(row);
+            }
+
+            // Helpful subtle hint card on sidebar bottom
+            var tipCard = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Background = isDarkRail ? new SolidColorBrush(Color.FromArgb(18, 255, 255, 255)) : new SolidColorBrush(Color.FromArgb(10, 40, 50, 72)),
+                Padding = new Thickness(11, 9, 11, 9), Margin = new Thickness(0, 14, 0, 0),
+                Child = new TextBlock
+                {
+                    Text = "拖拽调序与归类\nShift 叠放建组\n右键切仅启动台",
+                    FontSize = 10.4, LineHeight = 17, Foreground = AppleTheme.SidebarSubText
+                }
+            };
+            _sidebarNavHost.Children.Add(tipCard);
+        }
+
         public void RebuildSections()
         {
+            _dataDirty = false;
             var allCommon = _dock.GetLaunchpadCommonApps();
             var newPending = _dock.GetLaunchpadNewPendingApps();
             var groups = _dock.GetLaunchpadGroups();
-            var groupedSet = _dock.GetAllGroupedAppNames();
             var allLookup = _dock.GetAllKnownAppsLookup();
             var commonSet = new HashSet<string>(allCommon.Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
 
-            // Archive items that haven't already been promoted into Common/Dock
             var archiveApps = _dock.GetLaunchpadArchiveApps().Where(a => !commonSet.Contains(a.Name)).ToList();
             var desktopFolders = _dock.GetLaunchpadDesktopFolders();
 
             int totalAll = allCommon.Count + archiveApps.Count + desktopFolders.Count;
-            _countBadge.Text = string.Format("共 {0} 项 · {1} 个自定义分组", totalAll, groups.Count);
+            _countBadge.Text = string.Format("共 {0} 项 · {1} 个分组", totalAll, groups.Count);
 
-            _tabsContainer.Child = AppleTheme.MakeSegmentedControl(new[]
+            if (AppleTheme.UseLeftSidebar || AppleTheme.NormalizeStyle(AppleTheme.CurrentStyle) == "MaterialYou")
             {
-                Tuple.Create("全部", "ALL"),
-                Tuple.Create("常用 (" + allCommon.Count + ")", "COMMON"),
-                Tuple.Create("分组 (" + groups.Count + ")", "GROUPS"),
-                Tuple.Create("仅启动台 (" + archiveApps.Count + ")", "ARCHIVE"),
-                Tuple.Create("文件夹 (" + desktopFolders.Count + ")", "FOLDER")
-            }, _activeFilter, v => { _activeFilter = v; RebuildSections(); });
+                BuildSidebarNav(totalAll, allCommon.Count, groups.Count, archiveApps.Count, desktopFolders.Count);
+            }
+            else if (_tabsContainer != null)
+            {
+                _tabsContainer.Child = AppleTheme.MakeSegmentedControl(new[]
+                {
+                    Tuple.Create("全部", "ALL"),
+                    Tuple.Create("常用 (" + allCommon.Count + ")", "COMMON"),
+                    Tuple.Create("分组 (" + groups.Count + ")", "GROUPS"),
+                    Tuple.Create("仅启动台 (" + archiveApps.Count + ")", "ARCHIVE"),
+                    Tuple.Create("文件夹 (" + desktopFolders.Count + ")", "FOLDER")
+                }, _activeFilter, v => { _activeFilter = v; RebuildSections(); });
+            }
 
             _sectionsHost.Children.Clear();
             string q = _searchQuery;
@@ -363,7 +802,7 @@ namespace DewDock.UI
                 || (it.Label != null && it.Label.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0);
             int visibleSections = 0;
 
-            // --- Section 0: Newly Installed / Pending Classification (Auto-appears when new apps exist!) ---
+            // Section 0: Newly Installed / Pending Classification
             if ((_activeFilter == "ALL" || _activeFilter == "COMMON") && newPending.Count > 0)
             {
                 var filteredNew = newPending.Where(match).ToList();
@@ -371,11 +810,12 @@ namespace DewDock.UI
                 {
                     AddCategorySection(
                         catId: "NEW",
-                        title: "新装软件 · 待分类",
-                        subtitle: "检测到新安装的软件，可直接拖到下方「常用软件」或任意自定义分组完成归类",
-                        dotColor: AppleTheme.AppleBlue,
+                        groupIndex: 0,
+                        title: "新装待分类",
+                        subtitle: "拖到常用或分组完成归类",
+                        dotColor: AppleTheme.Accent,
                         items: filteredNew,
-                        rightButtons: new[] { MakeMiniPillButton("全部标为已归类", () => { _dock.ClearAllNewAppFlags(); RebuildSections(); }) },
+                        rightButtons: new[] { MakeMiniPillButton("全部已归类", () => { _dock.ClearAllNewAppFlags(); RebuildSections(); }) },
                         emptyHint: "",
                         highlightCard: true
                     );
@@ -383,7 +823,7 @@ namespace DewDock.UI
                 }
             }
 
-            // --- Section 1: Common Apps (100% exact 1:1 full order sync with Dock — Page 1 + ALL following pages!) ---
+            // Section 1: Common Apps (1:1 synced with Dock)
             if (_activeFilter == "ALL" || _activeFilter == "COMMON")
             {
                 var filtered = allCommon.Where(match).ToList();
@@ -391,34 +831,32 @@ namespace DewDock.UI
                 {
                     AddCategorySection(
                         catId: "COMMON",
-                        title: "常用软件 · 与 Dock 全量同步",
-                        subtitle: "首屏与后续全部页顺序 1:1 严格同步 · 拖到下方「仅启动台」区或右键即可从 Dock 隐藏",
-                        dotColor: AppleTheme.AppleBlue,
+                        groupIndex: 0,
+                        title: "常用软件",
+                        subtitle: "与 Dock 实时同步",
+                        dotColor: AppleTheme.Accent,
                         items: filtered,
-                        rightButtons: new[] { MakeMiniPillButton("排序列表...", () => { SafeClose(); _dock.OpenOrderManager(); }) },
-                        emptyHint: "暂无匹配的常用软件"
+                        rightButtons: new[] { MakeMiniPillButton("排序列表", () => { SafeClose(); _dock.OpenOrderManager(); }) },
+                        emptyHint: "暂无常用软件"
                     );
                     visibleSections++;
                 }
             }
 
-            // --- Section 2: Custom User App Groups (iPhone / macOS Folder Style!) ---
+            // Section 2: Custom User Groups
             if (_activeFilter == "ALL" || _activeFilter == "GROUPS")
             {
                 if (groups.Count == 0 && _activeFilter == "GROUPS")
                 {
                     AddCategorySection(
                         catId: "GROUPS_EMPTY",
-                        title: "自定义软件分组",
-                        subtitle: "按专业或场景归类（如：仿真计算、海工设计、建筑设计、代码 AI）",
-                        dotColor: new SolidColorBrush(Color.FromRgb(175, 82, 222)),
+                        groupIndex: 0,
+                        title: "自定义分组",
+                        subtitle: "按场景自由归类",
+                        dotColor: new SolidColorBrush(Color.FromRgb(145, 92, 232)),
                         items: new List<DockItemData>(),
-                        rightButtons: new[] { MakeMiniPillButton("+ 立即新建分组", () =>
-                        {
-                            string nm = PromptGroupName("新建软件分组", "", null);
-                            if (!string.IsNullOrWhiteSpace(nm)) { _dock.CreateGroup(nm); RebuildSections(); }
-                        }, accent: true) },
-                        emptyHint: "还没有自定义分组：点击右上角「+ 新建分组」，或者按住 Shift 直接把一个软件拖到另一个软件上叠放建组！"
+                        rightButtons: new[] { MakeMiniPillButton("+ 新建分组", OpenNewGroupDialog, accent: true) },
+                        emptyHint: "点击「+ 新建分组」，或按住 Shift 叠放两个图标建组"
                     );
                     visibleSections++;
                 }
@@ -426,11 +864,11 @@ namespace DewDock.UI
                 {
                     Color[] palette =
                     {
-                        Color.FromRgb(175, 82, 222), // Apple Purple
-                        Color.FromRgb(90, 200, 250), // Apple Teal
-                        Color.FromRgb(255, 55, 95),  // Apple Pink
-                        Color.FromRgb(255, 159, 10), // Apple Orange
-                        Color.FromRgb(48, 209, 88)   // Apple Green
+                        Color.FromRgb(145, 92, 232),
+                        Color.FromRgb(56, 178, 226),
+                        Color.FromRgb(255, 107, 61),
+                        Color.FromRgb(245, 158, 11),
+                        Color.FromRgb(48, 200, 118)
                     };
                     for (int gi = 0; gi < groups.Count; gi++)
                     {
@@ -455,42 +893,44 @@ namespace DewDock.UI
 
                         AddCategorySection(
                             catId: "GROUP:" + gName,
+                            groupIndex: gi,
                             title: gName,
-                            subtitle: "自定义分组（" + grpItems.Count + " 个应用）· 支持常用与仅启动台软件混合归类，不强行上 Dock",
+                            subtitle: grpItems.Count + " 项",
                             dotColor: new SolidColorBrush(palette[gi % palette.Length]),
                             items: filtered,
                             rightButtons: new[] { btnRename, btnDel },
-                            emptyHint: "分组内暂无软件：直接从「常用软件」或「仅启动台」把图标拖到这张卡片里即可归类！"
+                            emptyHint: "分组内暂无软件：直接从「常用软件」或「仅启动台」拖入图标即可归类！"
                         );
                         visibleSections++;
                     }
                 }
             }
 
-            // --- Section 3: Launchpad-Only & Archive Box (Stays OFF Dock — drag UP to promote!) ---
+            // Section 3: Launchpad-Only & Archive Box
             if (_activeFilter == "ALL" || _activeFilter == "ARCHIVE")
             {
                 var filtered = archiveApps.Where(match).ToList();
                 if (filtered.Count > 0 || string.IsNullOrEmpty(q))
                 {
-                    var btnAddLp = MakeMiniPillButton("+ 仅添加到启动台", () => { SafeClose(); _dock.OpenLaunchpadAppsFolder(); }, accent: true);
+                    var btnAddLp = MakeMiniPillButton("+ 添加到启动台", () => { SafeClose(); _dock.OpenLaunchpadAppsFolder(); }, accent: true);
                     btnAddLp.Margin = new Thickness(0, 0, 6, 0);
-                    var btnOpenArch = MakeMiniPillButton("打开收纳箱", () => { SafeClose(); _dock.OpenArchiveAppsFolder(); });
+                    var btnOpenArch = MakeMiniPillButton("打开目录", () => { SafeClose(); _dock.OpenArchiveAppsFolder(); });
 
                     AddCategorySection(
                         catId: "ARCHIVE",
-                        title: "仅启动台显示 · 不常用收纳箱",
-                        subtitle: "仅在启动台显示、不占 Dock（放进 launchpad_apps 或直接拖入）· 右键可显示到 Dock",
-                        dotColor: new SolidColorBrush(Color.FromRgb(255, 159, 10)),
+                        groupIndex: 0,
+                        title: "仅启动台",
+                        subtitle: "不占 Dock 栏",
+                        dotColor: new SolidColorBrush(Color.FromRgb(255, 150, 38)),
                         items: filtered,
                         rightButtons: new[] { btnAddLp, btnOpenArch },
-                        emptyHint: "暂无仅启动台软件：可把快捷方式放入 launchpad_apps（或 archive_apps）文件夹，或在 Dock 图标右键选「仅在启动台显示（从 Dock 隐藏）」"
+                        emptyHint: "把快捷方式放入 launchpad_apps，或在 Dock 右键切至仅启动台"
                     );
                     visibleSections++;
                 }
             }
 
-            // --- Section 4: Desktop Folders ---
+            // Section 4: Desktop Folders
             if (_activeFilter == "ALL" || _activeFilter == "FOLDER")
             {
                 var filtered = desktopFolders.Where(match).ToList();
@@ -498,12 +938,13 @@ namespace DewDock.UI
                 {
                     AddCategorySection(
                         catId: "FOLDER",
+                        groupIndex: 0,
                         title: "桌面文件夹",
-                        subtitle: "自动汇总桌面文件夹与目录快捷方式 · 拖拽可自由排布，单击直达资源管理器",
+                        subtitle: "单击直达目录",
                         dotColor: AppleTheme.AppleGreen,
                         items: filtered,
-                        rightButtons: new[] { MakeMiniPillButton("打开桌面目录", () => { SafeClose(); _dock.OpenLiveDesktopFolder(); }) },
-                        emptyHint: "当前桌面未检测到文件夹"
+                        rightButtons: new[] { MakeMiniPillButton("打开桌面", () => { SafeClose(); _dock.OpenLiveDesktopFolder(); }) },
+                        emptyHint: "暂无桌面文件夹"
                     );
                     visibleSections++;
                 }
@@ -520,25 +961,25 @@ namespace DewDock.UI
             }
         }
 
-        private void AddCategorySection(string catId, string title, string subtitle, Brush dotColor, List<DockItemData> items, UIElement[] rightButtons, string emptyHint, bool highlightCard = false)
+        private void AddCategorySection(string catId, int groupIndex, string title, string subtitle, Brush dotColor, List<DockItemData> items, UIElement[] rightButtons, string emptyHint, bool highlightCard = false)
         {
             bool acceptsDrop = (catId == "COMMON" || catId == "ARCHIVE" || catId.StartsWith("GROUP:"));
-            Brush baseBg = highlightCard
-                ? new SolidColorBrush(AppleTheme.IsLight ? Color.FromArgb(26, 10, 132, 255) : Color.FromArgb(46, 10, 132, 255))
-                : AppleTheme.CardBg;
-            Brush baseBorder = highlightCard ? new SolidColorBrush(Color.FromArgb(140, 10, 132, 255)) : AppleTheme.SubtleLine;
-            Brush dropBorder = (catId == "ARCHIVE") ? new SolidColorBrush(Color.FromRgb(255, 159, 10)) : AppleTheme.AppleBlue;
+            Brush baseBg = highlightCard ? AppleTheme.AccentSoftBg : AppleTheme.CardBgForSection(catId, groupIndex);
+            Brush baseBorder = highlightCard ? AppleTheme.AccentBorder : AppleTheme.CardBorderForSection(catId, groupIndex);
+            Brush dropBorder = (catId == "ARCHIVE") ? new SolidColorBrush(Color.FromRgb(255, 150, 38)) : AppleTheme.Accent;
 
             var card = new Border
             {
                 Background = baseBg,
                 BorderBrush = baseBorder,
-                BorderThickness = new Thickness(1.2),
-                CornerRadius = new CornerRadius(18),
-                Padding = new Thickness(16, 12, 16, 14),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(19),
+                Padding = new Thickness(16, 13, 16, 14),
                 Margin = new Thickness(0, 0, 0, 14),
                 AllowDrop = acceptsDrop
             };
+            if (AppleTheme.NormalizeStyle(AppleTheme.CurrentStyle) == "MaterialYou")
+                card.BorderThickness = new Thickness(0);
 
             if (acceptsDrop)
             {
@@ -585,8 +1026,7 @@ namespace DewDock.UI
                     }
                     else if (catId.StartsWith("GROUP:"))
                     {
-                        string targetGrp = catId.Substring(6);
-                        _dock.AssignAppToGroup(srcName, targetGrp);
+                        _dock.AssignAppToGroup(srcName, catId.Substring(6));
                         RebuildSections();
                     }
                     e.Handled = true;
@@ -595,7 +1035,6 @@ namespace DewDock.UI
 
             var sp = new StackPanel();
 
-            // Section Header
             var hdr = new Grid { Margin = new Thickness(4, 0, 4, 10) };
             hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -604,9 +1043,9 @@ namespace DewDock.UI
             titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var dotEl = new Ellipse { Width = 8, Height = 8, Fill = dotColor, Margin = new Thickness(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            var dotEl = new Ellipse { Width = 8.5, Height = 8.5, Fill = dotColor, Margin = new Thickness(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Center };
             var ttlEl = new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary, VerticalAlignment = VerticalAlignment.Center };
-            var subEl = new TextBlock { Text = "  " + subtitle, FontSize = 11.2, Foreground = AppleTheme.TextSecondary, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+            var subEl = new TextBlock { Text = "  " + subtitle, FontSize = 11.1, Foreground = AppleTheme.TextSecondary, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
             Grid.SetColumn(dotEl, 0); Grid.SetColumn(ttlEl, 1); Grid.SetColumn(subEl, 2);
             titleRow.Children.Add(dotEl); titleRow.Children.Add(ttlEl); titleRow.Children.Add(subEl);
             Grid.SetColumn(titleRow, 0);
@@ -633,12 +1072,13 @@ namespace DewDock.UI
             {
                 var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
                 bool allowDrag = string.IsNullOrEmpty(_searchQuery);
+                double tileW = (AppleTheme.UseLeftSidebar || AppleTheme.NormalizeStyle(AppleTheme.CurrentStyle) == "MaterialYou") ? 128.0 : 140.0;
                 for (int i = 0; i < items.Count; i++)
                 {
                     bool isDockFirstPage = (catId == "COMMON" && allowDrag && i < _dock.Config.VisibleCount);
                     bool isNew = (catId == "NEW") || (catId == "COMMON" && _dock.IsNewApp(items[i].Name));
                     bool isLaunchpadOnlyBadge = catId.StartsWith("GROUP:") && !_dock.IsShownOnDock(items[i].Name);
-                    wrap.Children.Add(CreateTile(catId, items[i], isDockFirstPage, isNew, isLaunchpadOnlyBadge, allowDrag));
+                    wrap.Children.Add(CreateTile(catId, items[i], isDockFirstPage, isNew, isLaunchpadOnlyBadge, allowDrag, tileW));
                 }
                 sp.Children.Add(wrap);
             }
@@ -656,27 +1096,28 @@ namespace DewDock.UI
             return !string.Equals(srcCat, targetCat, StringComparison.OrdinalIgnoreCase);
         }
 
-        private UIElement CreateTile(string catId, DockItemData item, bool isDockFirstPage, bool isNew, bool isLaunchpadOnlyBadge, bool allowDrag)
+        // Zero per-tile DropShadowEffect shader -> ultra-fast open & smooth 60fps scroll!
+        private UIElement CreateTile(string catId, DockItemData item, bool isDockFirstPage, bool isNew, bool isLaunchpadOnlyBadge, bool allowDrag, double tileWidth)
         {
+            string style = AppleTheme.NormalizeStyle(AppleTheme.CurrentStyle);
             var tileBg = new Border
             {
-                Width = 140, Height = 118, Margin = new Thickness(4, 4, 4, 4),
+                Width = tileWidth, Height = 114, Margin = new Thickness(3, 3, 3, 3),
                 CornerRadius = new CornerRadius(16),
                 Background = Brushes.Transparent,
                 BorderBrush = Brushes.Transparent,
-                BorderThickness = new Thickness(1.8),
+                BorderThickness = new Thickness(1.2),
                 Cursor = Cursors.Hand,
                 AllowDrop = allowDrag
             };
 
             var rootGrid = new Grid();
-
             var content = new StackPanel
             {
                 Orientation = Orientation.Vertical,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(6, 4, 6, 4)
+                Margin = new Thickness(5, 4, 5, 4)
             };
 
             var scale = new ScaleTransform(1.0, 1.0);
@@ -685,99 +1126,109 @@ namespace DewDock.UI
 
             var img = new Image
             {
-                Source = item.Icon, Width = 56, Height = 56, Stretch = Stretch.Uniform,
-                RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = tg,
-                Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 3, Opacity = 0.36, Color = Colors.Black }
+                Source = item.Icon, Width = 54, Height = 54, Stretch = Stretch.Uniform,
+                RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = tg
             };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-            content.Children.Add(img);
+
+            // Clean icon plate for PastelBento (soft white pill behind icons makes colorful icons pop!)
+            if (style == "PastelBento")
+            {
+                var plate = new Border
+                {
+                    Width = 64, Height = 64, CornerRadius = new CornerRadius(17),
+                    Background = new SolidColorBrush(Color.FromArgb(228, 255, 255, 255)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(18, 40, 50, 72)),
+                    BorderThickness = new Thickness(1),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Child = img
+                };
+                img.Width = 46; img.Height = 46;
+                content.Children.Add(plate);
+            }
+            else
+            {
+                content.Children.Add(img);
+            }
 
             content.Children.Add(new TextBlock
             {
                 Text = item.Label,
-                FontSize = 11.8,
+                FontSize = 11.4,
                 Foreground = AppleTheme.TextPrimary,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxHeight = 34,
-                Width = 124,
+                MaxHeight = 32,
+                Width = tileWidth - 14,
                 Margin = new Thickness(0, 7, 0, 0)
             });
 
             rootGrid.Children.Add(content);
 
-            // Overlay hint shown when Shift+dragging over this tile (iPhone stack-to-group indicator!)
             var mergeHint = new Border
             {
                 CornerRadius = new CornerRadius(8),
-                Background = new SolidColorBrush(Color.FromArgb(228, 175, 82, 222)),
+                Background = new SolidColorBrush(Color.FromArgb(232, 145, 92, 232)),
                 Padding = new Thickness(7, 2, 7, 2),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 4, 0, 0),
-                Visibility = Visibility.Collapsed,
-                IsHitTestVisible = false,
-                Child = new TextBlock { Text = "松手叠放建组", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White }
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+                Child = new TextBlock { Text = "松手叠放建组", FontSize = 9.8, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White }
             };
             rootGrid.Children.Add(mergeHint);
 
             if (isNew)
             {
-                var nb = new Border
+                rootGrid.Children.Add(new Border
                 {
-                    CornerRadius = new CornerRadius(6), Background = AppleTheme.AppleBlue,
+                    CornerRadius = new CornerRadius(6), Background = AppleTheme.Accent,
                     Padding = new Thickness(5, 1, 5, 1), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, 5, 6, 0), IsHitTestVisible = false,
-                    Child = new TextBlock { Text = "NEW", FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White }
-                };
-                rootGrid.Children.Add(nb);
+                    Margin = new Thickness(0, 4, 5, 0), IsHitTestVisible = false,
+                    Child = new TextBlock { Text = "NEW", FontSize = 8.4, FontWeight = FontWeights.Bold, Foreground = AppleTheme.AccentFgOnSolid }
+                });
             }
             else if (isLaunchpadOnlyBadge)
             {
-                var lb = new Border
+                rootGrid.Children.Add(new Border
                 {
                     CornerRadius = new CornerRadius(6),
                     Background = new SolidColorBrush(AppleTheme.IsLight ? Color.FromArgb(34, 255, 149, 0) : Color.FromArgb(60, 255, 159, 10)),
                     Padding = new Thickness(5, 1, 5, 1), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, 5, 6, 0), IsHitTestVisible = false,
+                    Margin = new Thickness(0, 4, 5, 0), IsHitTestVisible = false,
                     Child = new TextBlock
                     {
                         Text = "仅启动台", FontSize = 8.4, FontWeight = FontWeights.SemiBold,
                         Foreground = AppleTheme.IsLight ? new SolidColorBrush(Color.FromRgb(185, 102, 0)) : new SolidColorBrush(Color.FromRgb(255, 200, 105))
                     }
-                };
-                rootGrid.Children.Add(lb);
+                });
             }
             else if (isDockFirstPage)
             {
-                var pb = new Border
+                rootGrid.Children.Add(new Border
                 {
-                    CornerRadius = new CornerRadius(6),
-                    Background = new SolidColorBrush(AppleTheme.IsLight ? Color.FromArgb(35, 10, 132, 255) : Color.FromArgb(62, 10, 132, 255)),
+                    CornerRadius = new CornerRadius(6), Background = AppleTheme.AccentSoftBg,
                     Padding = new Thickness(5, 1, 5, 1), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, 5, 6, 0), IsHitTestVisible = false,
+                    Margin = new Thickness(0, 4, 5, 0), IsHitTestVisible = false,
                     Child = new TextBlock
                     {
-                        Text = "首屏", FontSize = 8.8, FontWeight = FontWeights.SemiBold,
-                        Foreground = AppleTheme.IsLight ? AppleTheme.AppleBlue : new SolidColorBrush(Color.FromRgb(135, 200, 255))
+                        Text = "首屏", FontSize = 8.6, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.AccentText
                     }
-                };
-                rootGrid.Children.Add(pb);
+                });
             }
 
             tileBg.Child = rootGrid;
 
             var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
-            var durIn = TimeSpan.FromMilliseconds(120);
-            var durOut = TimeSpan.FromMilliseconds(160);
+            var durIn = TimeSpan.FromMilliseconds(105);
+            var durOut = TimeSpan.FromMilliseconds(135);
 
             tileBg.MouseEnter += (s, e) =>
             {
-                tileBg.Background = AppleTheme.HoverBg;
-                scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.11, durIn) { EasingFunction = ease });
-                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.11, durIn) { EasingFunction = ease });
-                shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-3.0, durIn) { EasingFunction = ease });
+                tileBg.Background = AppleTheme.TileHoverBg;
+                tileBg.BorderBrush = (style == "LiquidGlass" || style == "IrisMist") ? AppleTheme.SubtleLine : Brushes.Transparent;
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.09, durIn) { EasingFunction = ease });
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.09, durIn) { EasingFunction = ease });
+                shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-2.5, durIn) { EasingFunction = ease });
             };
             tileBg.MouseLeave += (s, e) =>
             {
@@ -823,23 +1274,21 @@ namespace DewDock.UI
                     string srcCat = e.Data.GetData("DewLP_Cat") as string;
                     string srcName = e.Data.GetData("DewLP_Name") as string;
                     if (string.Equals(srcName, item.Name, StringComparison.OrdinalIgnoreCase) && srcCat == catId)
-                    {
-                        e.Effects = DragDropEffects.None; return;
-                    }
+                    { e.Effects = DragDropEffects.None; return; }
                     bool isFolderDrag = (srcCat == "FOLDER" || catId == "FOLDER");
                     if (isFolderDrag && srcCat != catId) { e.Effects = DragDropEffects.None; return; }
 
                     bool shiftMerge = !isFolderDrag && ((e.KeyStates & DragDropKeyStates.ShiftKey) == DragDropKeyStates.ShiftKey);
                     if (shiftMerge && !catId.StartsWith("GROUP:"))
                     {
-                        tileBg.BorderBrush = new SolidColorBrush(Color.FromRgb(175, 82, 222));
-                        tileBg.Background = new SolidColorBrush(Color.FromArgb(62, 175, 82, 222));
+                        tileBg.BorderBrush = new SolidColorBrush(Color.FromRgb(145, 92, 232));
+                        tileBg.Background = new SolidColorBrush(Color.FromArgb(46, 145, 92, 232));
                         mergeHint.Visibility = Visibility.Visible;
                     }
                     else
                     {
-                        tileBg.BorderBrush = AppleTheme.AppleBlue;
-                        tileBg.Background = new SolidColorBrush(Color.FromArgb(48, 10, 132, 255));
+                        tileBg.BorderBrush = AppleTheme.Accent;
+                        tileBg.Background = AppleTheme.AccentSoftBg;
                         mergeHint.Visibility = Visibility.Collapsed;
                     }
                     e.Effects = DragDropEffects.Move;
@@ -868,33 +1317,22 @@ namespace DewDock.UI
                     if (isFolderDrag && srcCat != catId) return;
 
                     bool shiftMerge = !isFolderDrag && ((e.KeyStates & DragDropKeyStates.ShiftKey) == DragDropKeyStates.ShiftKey);
-
                     if (shiftMerge && !catId.StartsWith("GROUP:"))
                     {
-                        // iPhone-style stack-to-create-folder (preserves Dock vs Launchpad-only visibility!)
                         string newGrp = PromptGroupName("叠放新建软件分组", "", srcName + " + " + item.Name);
-                        if (!string.IsNullOrWhiteSpace(newGrp))
-                        {
-                            _dock.CreateGroup(newGrp, new[] { item.Name, srcName });
-                            RebuildSections();
-                        }
-                        e.Handled = true;
-                        return;
+                        if (!string.IsNullOrWhiteSpace(newGrp)) { _dock.CreateGroup(newGrp, new[] { item.Name, srcName }); RebuildSections(); }
+                        e.Handled = true; return;
                     }
 
-                    // Same category reorder
                     if (srcCat == catId)
                     {
                         if (catId == "COMMON") _dock.ReorderCommonFromLaunchpad(srcName, item.Name);
                         else if (catId == "ARCHIVE") _dock.ReorderArchiveItem(srcName, item.Name);
                         else if (catId == "FOLDER") _dock.ReorderFolderItem(srcName, item.Name);
                         else if (catId.StartsWith("GROUP:")) _dock.ReorderInsideGroup(catId.Substring(6), srcName, item.Name);
-                        RebuildSections();
-                        e.Handled = true;
-                        return;
+                        RebuildSections(); e.Handled = true; return;
                     }
 
-                    // Cross-category drop onto specific tile!
                     if (catId == "COMMON")
                     {
                         if (srcCat == "ARCHIVE" || !_dock.IsShownOnDock(srcName))
@@ -917,8 +1355,7 @@ namespace DewDock.UI
                     }
                     else if (catId.StartsWith("GROUP:"))
                     {
-                        string targetGrp = catId.Substring(6);
-                        _dock.AssignAppToGroup(srcName, targetGrp, null, insertBeforeApp: item.Name);
+                        _dock.AssignAppToGroup(srcName, catId.Substring(6), null, insertBeforeApp: item.Name);
                         RebuildSections();
                     }
                     e.Handled = true;
@@ -949,7 +1386,6 @@ namespace DewDock.UI
         {
             _suppressAutoClose = true;
             string result = null;
-
             var dlg = new Window
             {
                 WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
@@ -960,27 +1396,26 @@ namespace DewDock.UI
 
             var card = new Border
             {
-                Width = 390, CornerRadius = new CornerRadius(18), Background = AppleTheme.PanelBg,
+                Width = 390, CornerRadius = new CornerRadius(19), Background = AppleTheme.PanelBg,
                 BorderBrush = AppleTheme.BorderRim, BorderThickness = new Thickness(1),
                 Margin = new Thickness(16), Padding = new Thickness(20, 16, 20, 18),
-                Effect = new DropShadowEffect { BlurRadius = 28, ShadowDepth = 8, Opacity = 0.60, Color = Colors.Black }
+                Effect = new DropShadowEffect { BlurRadius = 26, ShadowDepth = 8, Opacity = AppleTheme.IsLight ? 0.25 : 0.56, Color = Colors.Black }
             };
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary });
             if (!string.IsNullOrEmpty(subHint))
-                sp.Children.Add(new TextBlock { Text = "将合并：" + subHint, FontSize = 11.5, Foreground = AppleTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
+                sp.Children.Add(new TextBlock { Text = "将合并：" + subHint, FontSize = 11.4, Foreground = AppleTheme.TextSecondary, Margin = new Thickness(0, 4, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
 
             var inputBox = new TextBox
             {
                 Text = initialValue ?? "", FontFamily = AppleTheme.FontCN, FontSize = 13.5,
-                Foreground = AppleTheme.TextPrimary, CaretBrush = AppleTheme.AppleBlue,
-                Background = AppleTheme.CardBg, BorderBrush = AppleTheme.AppleBlue, BorderThickness = new Thickness(1.2),
+                Foreground = AppleTheme.TextPrimary, CaretBrush = AppleTheme.Accent,
+                Background = AppleTheme.CardBg, BorderBrush = AppleTheme.Accent, BorderThickness = new Thickness(1.2),
                 Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 12, 0, 10)
             };
             sp.Children.Add(inputBox);
 
-            // Quick preset category chips (1 click to fill!)
-            sp.Children.Add(new TextBlock { Text = "快捷常用分类（点击填入，也可自由输入）：", FontSize = 11, Foreground = AppleTheme.TextSecondary, Margin = new Thickness(0, 0, 0, 6) });
+            sp.Children.Add(new TextBlock { Text = "常用分类", FontSize = 11, Foreground = AppleTheme.TextSecondary, Margin = new Thickness(0, 0, 0, 6) });
             var chips = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
             foreach (var preset in new[] { "仿真计算", "海工设计", "建筑设计", "代码与 AI", "科研写作", "办公与影音" })
             {
@@ -999,21 +1434,15 @@ namespace DewDock.UI
                 string v = (inputBox.Text ?? "").Trim();
                 if (!string.IsNullOrEmpty(v)) { result = v; dlg.Close(); }
             }, accent: true);
-            btnRow.Children.Add(cancelBtn);
-            btnRow.Children.Add(okBtn);
+            btnRow.Children.Add(cancelBtn); btnRow.Children.Add(okBtn);
             sp.Children.Add(btnRow);
 
-            card.Child = sp;
-            dlg.Content = card;
+            card.Child = sp; dlg.Content = card;
             dlg.Loaded += (s, e) => { inputBox.Focus(); inputBox.SelectAll(); };
             dlg.KeyDown += (s, e) =>
             {
                 if (e.Key == Key.Escape) dlg.Close();
-                else if (e.Key == Key.Enter)
-                {
-                    string v = (inputBox.Text ?? "").Trim();
-                    if (!string.IsNullOrEmpty(v)) { result = v; dlg.Close(); }
-                }
+                else if (e.Key == Key.Enter) { string v = (inputBox.Text ?? "").Trim(); if (!string.IsNullOrEmpty(v)) { result = v; dlg.Close(); } }
             };
             dlg.ShowDialog();
             _suppressAutoClose = false;
@@ -1027,25 +1456,20 @@ namespace DewDock.UI
             {
                 WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
                 ShowInTaskbar = false, ResizeMode = ResizeMode.NoResize, Topmost = true,
-                SizeToContent = SizeToContent.WidthAndHeight
+                SizeToContent = SizeToContent.WidthAndHeight, FontFamily = AppleTheme.FontCN
             };
             bool closed = false;
             Action closePop = () =>
             {
-                if (!closed)
-                {
-                    closed = true;
-                    try { pop.Close(); } catch { }
-                    _suppressAutoClose = false;
-                }
+                if (!closed) { closed = true; try { pop.Close(); } catch { } _suppressAutoClose = false; }
             };
 
             var card = new Border
             {
-                Width = 266, CornerRadius = new CornerRadius(15), Background = AppleTheme.PanelBg,
+                Width = 272, CornerRadius = new CornerRadius(16), Background = AppleTheme.PanelBg,
                 BorderBrush = AppleTheme.BorderRim, BorderThickness = new Thickness(1),
                 Margin = new Thickness(12), Padding = new Thickness(6),
-                Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Opacity = 0.55, Color = Colors.Black }
+                Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Opacity = AppleTheme.IsLight ? 0.25 : 0.55, Color = Colors.Black }
             };
             var sp = new StackPanel();
             var hdr = new Grid { Margin = new Thickness(8, 4, 6, 6) };
@@ -1060,20 +1484,14 @@ namespace DewDock.UI
             sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 0, 6, 4) });
 
             sp.Children.Add(AppleTheme.MakeActionRow("▶", catId == "FOLDER" ? "打开文件夹" : (_dock.Config.FocusRunningApp ? "打开 / 切回窗口" : "打开应用"), "", () =>
-            {
-                closePop(); SafeClose(); _dock.LaunchExternalItem(item, false, false);
-            }));
+            { closePop(); SafeClose(); _dock.LaunchExternalItem(item, false, false); }));
 
             if (catId != "FOLDER")
             {
                 sp.Children.Add(AppleTheme.MakeActionRow("＋", "新开窗口 / 新实例", "Shift", () =>
-                {
-                    closePop(); SafeClose(); _dock.LaunchExternalItem(item, false, true);
-                }));
+                { closePop(); SafeClose(); _dock.LaunchExternalItem(item, false, true); }));
                 sp.Children.Add(AppleTheme.MakeActionRow("🛡", "以管理员身份运行", "Ctrl+Shift", () =>
-                {
-                    closePop(); SafeClose(); _dock.LaunchExternalItem(item, true, true);
-                }, accent: true));
+                { closePop(); SafeClose(); _dock.LaunchExternalItem(item, true, true); }, accent: true));
             }
 
             sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
@@ -1094,59 +1512,31 @@ namespace DewDock.UI
             if (catId != "FOLDER")
             {
                 bool onDock = _dock.IsShownOnDock(item.Name);
-
-                // Group assignment shortcuts (works for BOTH Dock and Launchpad-only apps!)
                 var groups = _dock.GetLaunchpadGroups();
                 foreach (var g in groups.Take(5))
                 {
                     string gName = g.Name;
                     if (catId == "GROUP:" + gName) continue;
                     sp.Children.Add(AppleTheme.MakeActionRow("🏷", "归入分组：" + gName, "", () =>
-                    {
-                        closePop();
-                        _dock.AssignAppToGroup(item.Name, gName);
-                        RebuildSections();
-                    }));
+                    { closePop(); _dock.AssignAppToGroup(item.Name, gName); RebuildSections(); }));
                 }
                 sp.Children.Add(AppleTheme.MakeActionRow("＋", "归入新建分组...", "", () =>
                 {
                     closePop();
                     string newGrp = PromptGroupName("新建分组并放入「" + item.Label + "」", "", null);
-                    if (!string.IsNullOrWhiteSpace(newGrp))
-                    {
-                        _dock.CreateGroup(newGrp, new[] { item.Name });
-                        RebuildSections();
-                    }
+                    if (!string.IsNullOrWhiteSpace(newGrp)) { _dock.CreateGroup(newGrp, new[] { item.Name }); RebuildSections(); }
                 }));
 
                 if (catId.StartsWith("GROUP:"))
                 {
-                    sp.Children.Add(AppleTheme.MakeActionRow("↩", onDock ? "移出此分组（保留在常用）" : "移出此分组（保留在仅启动台区）", "", () =>
-                    {
-                        closePop();
-                        _dock.RemoveAppFromAllGroups(item.Name);
-                        RebuildSections();
-                    }));
+                    sp.Children.Add(AppleTheme.MakeActionRow("↩", "移出此分组", "", () =>
+                    { closePop(); _dock.RemoveAppFromAllGroups(item.Name); RebuildSections(); }));
                 }
 
                 if (!onDock)
-                {
-                    sp.Children.Add(AppleTheme.MakeActionRow("⬆", "显示到 Dock 栏", "", () =>
-                    {
-                        closePop();
-                        _dock.PromoteArchiveItemToDock(item);
-                        RebuildSections();
-                    }, accent: true));
-                }
+                    sp.Children.Add(AppleTheme.MakeActionRow("⬆", "显示到 Dock", "", () => { closePop(); _dock.PromoteArchiveItemToDock(item); RebuildSections(); }, accent: true));
                 else
-                {
-                    sp.Children.Add(AppleTheme.MakeActionRow("⬇", "仅在启动台显示（从 Dock 隐藏）", "", () =>
-                    {
-                        closePop();
-                        _dock.DemoteCommonItemToArchive(item, removeFromGroups: false);
-                        RebuildSections();
-                    }));
-                }
+                    sp.Children.Add(AppleTheme.MakeActionRow("⬇", "仅在启动台显示", "", () => { closePop(); _dock.DemoteCommonItemToArchive(item, removeFromGroups: false); RebuildSections(); }));
             }
 
             if (!string.IsNullOrEmpty(item.FullPath))
@@ -1160,14 +1550,10 @@ namespace DewDock.UI
                     _suppressAutoClose = false;
                 }));
                 sp.Children.Add(AppleTheme.MakeActionRow("📂", "打开文件位置", "", () =>
-                {
-                    closePop(); SafeClose();
-                    try { Process.Start("explorer.exe", "/select,\"" + item.FullPath + "\""); } catch { }
-                }));
+                { closePop(); SafeClose(); try { Process.Start("explorer.exe", "/select,\"" + item.FullPath + "\""); } catch { } }));
             }
 
-            card.Child = sp;
-            pop.Content = card;
+            card.Child = sp; pop.Content = card;
             pop.Deactivated += (s, e) => closePop();
             pop.KeyDown += (s, e) => { if (e.Key == Key.Escape) closePop(); };
             pop.Show();
@@ -1176,12 +1562,30 @@ namespace DewDock.UI
             pop.Activate();
         }
 
-        public void RenderStandalonePreview(string outPng)
+        public void RenderStandalonePreview(string outPng, string backdropHex = null)
         {
             var fe = (FrameworkElement)Content;
             Content = null;
             int w = (int)Math.Ceiling(Width), h = (int)Math.Ceiling(Height);
-            var host = new Grid { Width = w, Height = h, Background = Brushes.Transparent };
+            Brush bg = Brushes.Transparent;
+            if (backdropHex == "auto")
+            {
+                string st = AppleTheme.NormalizeStyle(AppleTheme.CurrentStyle);
+                if (st == "LiquidGlass")
+                    bg = new LinearGradientBrush(Color.FromRgb(16, 18, 34), Color.FromRgb(38, 28, 48), new Point(0, 0), new Point(1, 1));
+                else if (st == "IrisMist")
+                    bg = new LinearGradientBrush(Color.FromRgb(210, 206, 245), Color.FromRgb(242, 212, 224), new Point(0, 0), new Point(1, 1));
+                else if (st == "MaterialYou")
+                bg = new SolidColorBrush(Color.FromRgb(233, 227, 246));
+            else if (st == "MonoCoral")
+                    bg = new LinearGradientBrush(Color.FromRgb(214, 218, 226), Color.FromRgb(192, 198, 208), new Point(0, 0), new Point(1, 1));
+                else if (st == "PastelBento")
+                    bg = new LinearGradientBrush(Color.FromRgb(228, 234, 246), Color.FromRgb(244, 234, 228), new Point(0, 0), new Point(1, 1));
+                else
+                    bg = new LinearGradientBrush(Color.FromRgb(26, 46, 78), Color.FromRgb(58, 96, 62), 90);
+            }
+            var host = new Grid { Width = w, Height = h, Background = bg };
+            AppleTheme.ApplySoftTypography(host);
             host.Children.Add(fe);
             host.Measure(new Size(w, h));
             host.Arrange(new Rect(0, 0, w, h));

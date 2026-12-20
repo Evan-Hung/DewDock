@@ -122,7 +122,7 @@ namespace DewDock.UI
 
             var tip = new TextBlock
             {
-                Text = "前 " + _firstPageCount + " 个勾选软件显示在首屏 · 取消勾选即「仅在启动台显示（从 Dock 隐藏）」· 支持直接上下拖拽排序",
+                Text = "前 " + _firstPageCount + " 项显示在首屏 · 取消勾选仅在启动台显示 · 拖拽排序",
                 Foreground = AppleTheme.TextSecondary, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 12)
             };
             Grid.SetRow(tip, 1);
@@ -143,12 +143,12 @@ namespace DewDock.UI
             mid.Children.Add(listBorder);
 
             var btnCol = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
-            btnCol.Children.Add(MakePillBtn("置顶 (第1位)", () => MoveSelectedTo(0)));
+            btnCol.Children.Add(MakePillBtn("置顶", () => MoveSelectedTo(0)));
             btnCol.Children.Add(MakePillBtn("上移 ↑", () => MoveSelectedBy(-1)));
             btnCol.Children.Add(MakePillBtn("下移 ↓", () => MoveSelectedBy(+1)));
             btnCol.Children.Add(MakePillBtn("置底", () => MoveSelectedTo(_entries.Count - 1)));
             btnCol.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(4, 8, 4, 12) });
-            btnCol.Children.Add(MakePillBtn("全部勾选显示", () => { foreach (var e in _entries) e.Visible = true; RefreshList(_listBox.SelectedIndex); }));
+            btnCol.Children.Add(MakePillBtn("全部显示", () => { foreach (var e in _entries) e.Visible = true; RefreshList(_listBox.SelectedIndex); }));
             Grid.SetColumn(btnCol, 1);
             mid.Children.Add(btnCol);
 
