@@ -484,6 +484,8 @@ namespace DewDock.UI
             if (show && !_inOriginalMode) { _clockWindow.ApplySettings(); _clockWindow.Show(); }
             else _clockWindow.Hide();
         }
+        public void SetClockFontSize(double sz) { Config.ClockFontSize = Math.Max(48, Math.Min(140, Math.Round(sz))); SaveConfigPublic(); if (_clockWindow != null) _clockWindow.ApplySettings(); }
+        public void SetClockColor(string hex) { Config.ClockColor = string.IsNullOrWhiteSpace(hex) ? "#FFFFFF" : hex.Trim(); SaveConfigPublic(); if (_clockWindow != null) _clockWindow.ApplySettings(); }
         public void SetClockWeight(string w) { Config.ClockWeight = w; SaveConfigPublic(); if (_clockWindow != null) _clockWindow.ApplySettings(); }
         public void SetClockLocale(string loc) { Config.ClockDateLocale = loc; SaveConfigPublic(); if (_clockWindow != null) _clockWindow.ApplySettings(); }
         public void SetClockLocked(bool locked) { Config.ClockLocked = locked; SaveConfigPublic(); if (_clockWindow != null) _clockWindow.ApplyClickThrough(); }

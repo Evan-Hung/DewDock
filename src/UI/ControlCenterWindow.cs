@@ -14,6 +14,7 @@ namespace DewDock.UI
     {
         private readonly DockWindow _dock;
         private bool _closing = false;
+        private bool _suppressDeactivateClose = false;
 
         public ControlCenterWindow(DockWindow dock)
         {
@@ -31,7 +32,7 @@ namespace DewDock.UI
 
             BuildUnifiedUI();
             KeyDown += (s, e) => { if (e.Key == Key.Escape) SafeClose(); };
-            Deactivated += (s, e) => SafeClose();
+            Deactivated += (s, e) => { if (!_suppressDeactivateClose) SafeClose(); };
         }
 
         private void SafeClose()
@@ -239,11 +240,134 @@ namespace DewDock.UI
             stack.Children.Add(cDock);
 
             // Section 3: 桌面时钟
-            stack.Children.Add(secHdr("桌面时钟", 9));
+            stack.Children.Add(secHdr("桌面时钟", 8));
             var cClk = tonalBox(6);
             var ck = new StackPanel();
-            ck.Children.Add(MakeToggleRow("显示时钟", _dock.Config.ShowClock, v => _dock.SetShowClock(v), topPad: 2));
-            ck.Children.Add(MakeToggleRow("锁定时钟", _dock.Config.ClockLocked, v => _dock.SetClockLocked(v), topPad: 2));
+            ck.Children.Add(MakeToggleRow("显示时钟", _dock.Config.ShowClock, v => _dock.SetShowClock(v), topPad: 1));
+            ck.Children.Add(MakeToggleRow("锁定时钟", _dock.Config.ClockLocked, v => _dock.SetClockLocked(v), topPad: 1));
+            ck.Children.Add(makeStepperRow("时钟大小", ((int)Math.Round(_dock.Config.ClockFontSize)) + " px",
+                () => { double nv = Math.Max(48, Math.Round(_dock.Config.ClockFontSize) - 8); _dock.SetClockFontSize(nv); return ((int)nv) + " px"; },
+                () => { double nv = Math.Min(140, Math.Round(_dock.Config.ClockFontSize) + 8); _dock.SetClockFontSize(nv); return ((int)nv) + " px"; }));
+
+            // Clock Color Swatches (White / Black / Curated + Native Custom Color Picker)
+            var colorRow = new Grid { Margin = new Thickness(0, 4, 0, 2) };
+            colorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            colorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            colorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var colLbl = new TextBlock { Text = "文字颜色", FontFamily = AppleTheme.FontCN, FontSize = 12.1, Foreground = ink, VerticalAlignment = VerticalAlignment.Center };
+            var swatchWrap = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var presets = new[]
+            {
+                Tuple.Create("#FFFFFF", "纯白"),
+                Tuple.Create("#141418", "纯黑"),
+                Tuple.Create("#FFE394", "暖金"),
+                Tuple.Create("#BDE3FF", "晴蓝"),
+                Tuple.Create("#C7F2D4", "翠雾"),
+                Tuple.Create("#E0D4FF", "柔紫"),
+            };
+            string curHex = (string.IsNullOrWhiteSpace(_dock.Config.ClockColor) ? "#FFFFFF" : _dock.Config.ClockColor.Trim()).ToUpperInvariant();
+            if (!curHex.StartsWith("#")) curHex = "#" + curHex;
+            var swatchRings = new System.Collections.Generic.List<Tuple<string, Border>>();
+            Action<string> highlightHex = (activeHex) =>
+            {
+                bool matchedPreset = false;
+                foreach (var pair in swatchRings)
+                {
+                    if (pair.Item1 == "__CUSTOM__") continue;
+                    bool on = string.Equals(pair.Item1, activeHex, StringComparison.OrdinalIgnoreCase);
+                    if (on) matchedPreset = true;
+                    pair.Item2.BorderBrush = on ? accent : Brushes.Transparent;
+                    pair.Item2.BorderThickness = new Thickness(on ? 2.0 : 1.0);
+                }
+                foreach (var pair in swatchRings)
+                {
+                    if (pair.Item1 == "__CUSTOM__")
+                    {
+                        pair.Item2.BorderBrush = matchedPreset ? Brushes.Transparent : accent;
+                        pair.Item2.BorderThickness = new Thickness(matchedPreset ? 1.0 : 2.0);
+                    }
+                }
+            };
+            foreach (var p in presets)
+            {
+                string hex = p.Item1;
+                Color pc = ClockWindow.ParseClockColor(hex);
+                var ring = new Border
+                {
+                    Width = 22, Height = 22, CornerRadius = new CornerRadius(11),
+                    Padding = new Thickness(2), Margin = new Thickness(0, 0, 5, 0),
+                    Cursor = Cursors.Hand, ToolTip = p.Item2 + " (" + hex + ")",
+                    Background = Brushes.Transparent
+                };
+                var dotFill = new Border
+                {
+                    CornerRadius = new CornerRadius(9),
+                    Background = new SolidColorBrush(pc),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(65, 110, 110, 128)),
+                    BorderThickness = new Thickness(0.9)
+                };
+                ring.Child = dotFill;
+                ring.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
+                ring.MouseLeftButtonUp += (s, e) => { _dock.SetClockColor(hex); highlightHex(hex); e.Handled = true; };
+                swatchRings.Add(Tuple.Create(hex, ring));
+                swatchWrap.Children.Add(ring);
+            }
+            var customRing = new Border
+            {
+                Width = 22, Height = 22, CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(2), Cursor = Cursors.Hand, ToolTip = "自定义颜色...",
+                Background = Brushes.Transparent
+            };
+            var customBrush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0), EndPoint = new Point(1, 1),
+                GradientStops = new GradientStopCollection
+                {
+                    new GradientStop(Color.FromRgb(255, 95, 109), 0.0),
+                    new GradientStop(Color.FromRgb(255, 195, 113), 0.35),
+                    new GradientStop(Color.FromRgb(86, 204, 242), 0.70),
+                    new GradientStop(Color.FromRgb(142, 84, 233), 1.0)
+                }
+            };
+            var customInner = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Background = customBrush,
+                Child = new TextBlock { Text = "+", FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -1, 0, 0) }
+            };
+            customRing.Child = customInner;
+            customRing.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
+            customRing.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                _suppressDeactivateClose = true;
+                try
+                {
+                    using (var dlg = new System.Windows.Forms.ColorDialog())
+                    {
+                        Color curC = ClockWindow.ParseClockColor(_dock.Config.ClockColor);
+                        dlg.Color = System.Drawing.Color.FromArgb(curC.R, curC.G, curC.B);
+                        dlg.FullOpen = true;
+                        if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                        {
+                            string picked = string.Format("#{0:X2}{1:X2}{2:X2}", dlg.Color.R, dlg.Color.G, dlg.Color.B);
+                            _dock.SetClockColor(picked);
+                            customInner.Background = new SolidColorBrush(Color.FromRgb(dlg.Color.R, dlg.Color.G, dlg.Color.B));
+                            highlightHex(picked);
+                        }
+                    }
+                }
+                catch { }
+                finally { _suppressDeactivateClose = false; try { Activate(); } catch { } }
+            };
+            swatchRings.Add(Tuple.Create("__CUSTOM__", customRing));
+            swatchWrap.Children.Add(customRing);
+            highlightHex(curHex);
+
+            Grid.SetColumn(colLbl, 0); Grid.SetColumn(swatchWrap, 2);
+            colorRow.Children.Add(colLbl); colorRow.Children.Add(swatchWrap);
+            ck.Children.Add(colorRow);
+
             var cg = new Grid { Margin = new Thickness(0, 5, 0, 2) };
             cg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
             cg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });

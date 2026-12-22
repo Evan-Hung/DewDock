@@ -24,7 +24,8 @@ namespace DewDock.Core
         public bool ShowClock = true;
         public double ClockCenterXPercent = 0.50; // 50% = horizontally centered on primary screen
         public double ClockTopPercent = 0.15;     // 15% from top of primary screen
-        public double ClockFontSize = 92.0;       // 64 ~ 128
+        public double ClockFontSize = 92.0;       // 48 ~ 140
+        public string ClockColor = "#FFFFFF";     // Hex "#RRGGBB" (white/black/custom)
         public string ClockWeight = "Bold";       // "Light", "Regular", "Bold"
         public string ClockDateLocale = "EN";     // "EN" or "ZH"
         public bool ClockLocked = true;           // true = click-through & immovable!
@@ -70,6 +71,7 @@ namespace DewDock.Core
                         case "ClockCenterXPercent": double.TryParse(v, out cfg.ClockCenterXPercent); break;
                         case "ClockTopPercent": double.TryParse(v, out cfg.ClockTopPercent); break;
                         case "ClockFontSize": double.TryParse(v, out cfg.ClockFontSize); break;
+                        case "ClockColor": if (!string.IsNullOrWhiteSpace(v)) cfg.ClockColor = v.Trim(); break;
                         case "ClockWeight": cfg.ClockWeight = v; break;
                         case "ClockDateLocale": cfg.ClockDateLocale = v; break;
                         case "ClockLocked": bool.TryParse(v, out cfg.ClockLocked); break;
@@ -109,6 +111,7 @@ namespace DewDock.Core
                 sb.AppendLine("ClockCenterXPercent=" + ClockCenterXPercent.ToString("F3"));
                 sb.AppendLine("ClockTopPercent=" + ClockTopPercent.ToString("F3"));
                 sb.AppendLine("ClockFontSize=" + ClockFontSize);
+                sb.AppendLine("ClockColor=" + (string.IsNullOrWhiteSpace(ClockColor) ? "#FFFFFF" : ClockColor));
                 sb.AppendLine("ClockWeight=" + ClockWeight);
                 sb.AppendLine("ClockDateLocale=" + ClockDateLocale);
                 sb.AppendLine("ClockLocked=" + ClockLocked);

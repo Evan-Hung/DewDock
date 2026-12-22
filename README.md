@@ -5,7 +5,7 @@
 > *Ultra-lightweight (~255 KB) native Windows Floating Reflection Dock, Built-in Desktop Clock & Fast Launchpad — 7 themes featuring Google Material You, zero Electron, zero Rainmeter, zero telemetry, 100% local & AI-DIY friendly.*
 
 ![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-664AD4?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.2.2-664AD4?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.2.3-664AD4?style=flat-square)
 ![Size](https://img.shields.io/badge/Single%20Binary-~255%20KB-34C759?style=flat-square)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(Built--in%20.NET%204.8)-5856D6?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-F5A623?style=flat-square)
@@ -70,7 +70,7 @@
   - 默认点击已打开或最小化的软件直接切回原窗口不重复多开；`Shift + 左键` 强制新开实例，`Ctrl + Shift + 左键` 以管理员身份运行；
   - `FileSystemWatcher` 监听 `Created` / `Changed` / `Deleted` / `Renamed` 并追加 `3.2s` 延迟二遍图标刷新，确保弹通知时图标实时更新。
 - **原生内置桌面大时钟 & 一键清屏（`Alt + Shift + C`）**：
-  - GPU 硬件加速大时钟（无需 Rainmeter），支持极细/常规/加粗、英文/中文日期、**全屏横纵坐标持久记忆**与点击穿透防误拖；
+  - GPU 硬件加速大时钟（无需 Rainmeter），支持 **48–140 px 字号步进调节、黑白/精选/任意自定义调色盘颜色（明暗自适应阴影）**、极细/常规/加粗、英文/中文日期、**全屏横纵坐标持久记忆**与点击穿透防误拖；
   - 按 `Alt + Shift + C` 一键收起所有打开窗口（不关闭程序，保留 Dock、时钟与灵动岛），再按一次原序恢复。
 - **安全可逆（自动备份 + 一键还原）**：
   - 首次运行自动备份原桌面布局至 `backup/OriginalDesktopLayout.reg`，`Alt + Shift + D` 随时切回原始桌面，或运行 `Restore_Original_Desktop.bat` 彻底还原。

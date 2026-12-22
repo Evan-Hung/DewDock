@@ -132,24 +132,57 @@ namespace DewDock.UI
                 dateW = FontWeights.Normal;
             }
 
+            double sz = Math.Max(48, Math.Min(140, _cfg.ClockFontSize));
             _timeText.FontFamily = new FontFamily(fontFace);
-            _timeText.FontSize = Math.Max(48, Math.Min(140, _cfg.ClockFontSize));
+            _timeText.FontSize = sz;
             _timeText.FontWeight = timeW;
 
             _dateText.FontFamily = new FontFamily(_cfg.ClockDateLocale == "ZH" ? "Microsoft YaHei UI" : fontFace);
-            _dateText.FontSize = Math.Max(12, Math.Round(_cfg.ClockFontSize * 0.175));
+            _dateText.FontSize = Math.Max(12, Math.Round(sz * 0.175));
             _dateText.FontWeight = dateW;
+            _dateText.Margin = new Thickness(0, -Math.Round(sz * 0.10), 0, 0);
+
+            Color col = ParseClockColor(_cfg.ClockColor);
+            _timeText.Foreground = new SolidColorBrush(Color.FromArgb(250, col.R, col.G, col.B));
+            _dateText.Foreground = new SolidColorBrush(Color.FromArgb(238, col.R, col.G, col.B));
+            double luma = 0.299 * col.R + 0.587 * col.G + 0.114 * col.B;
+            if (luma < 110.0)
+            {
+                _timeText.Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 0, Opacity = 0.55, Color = Colors.White };
+                _dateText.Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 0, Opacity = 0.58, Color = Colors.White };
+            }
+            else
+            {
+                _timeText.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.58, Color = Colors.Black };
+                _dateText.Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 2, Opacity = 0.62, Color = Colors.Black };
+            }
 
             double sw = SystemParameters.PrimaryScreenWidth;
             double sh = SystemParameters.PrimaryScreenHeight;
-            Width = Math.Min(sw - 40, Math.Max(360, _cfg.ClockFontSize * 4.5));
-            Height = _cfg.ClockFontSize * 1.85 + 30;
+            Width = Math.Min(sw - 40, Math.Max(420, sz * 4.8));
+            Height = sz * 1.85 + 34;
             double cx = sw * Math.Max(0.02, Math.Min(0.98, _cfg.ClockCenterXPercent));
             Left = Math.Max(8, Math.Min(sw - Width - 8, cx - Width / 2.0));
             Top = Math.Max(8, Math.Min(sh - Height - 8, sh * Math.Max(0.0, Math.Min(0.95, _cfg.ClockTopPercent))));
 
             UpdateClockText();
             ApplyClickThrough();
+        }
+
+        public static Color ParseClockColor(string hex)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(hex))
+                {
+                    string s = hex.Trim();
+                    if (!s.StartsWith("#")) s = "#" + s;
+                    object obj = ColorConverter.ConvertFromString(s);
+                    if (obj is Color) return (Color)obj;
+                }
+            }
+            catch { }
+            return Colors.White;
         }
 
         public void UpdateClockText()
