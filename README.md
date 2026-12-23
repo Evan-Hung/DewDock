@@ -1,12 +1,12 @@
 # DewDock
 
-> **极简、超轻量的 Windows 悬空倒影 Dock + 桌面大时钟 + 多风格应用启动台（零依赖、可一键 AI 魔改）**
+> **极简、超轻量的 Windows 悬空倒影 Dock + 桌面大时钟 + 右上液态玻璃小组件 + 神奇吸入动画（零依赖、自动更新、可一键 AI 魔改）**
 >
-> *Ultra-lightweight (~255 KB) native Windows Floating Reflection Dock, Built-in Desktop Clock & Fast Launchpad — 7 themes featuring Google Material You, zero Electron, zero Rainmeter, zero telemetry, 100% local & AI-DIY friendly.*
+> *Ultra-lightweight (~306 KB) native Windows Floating Reflection Dock, Built-in Desktop Clock, Liquid-Glass Widgets, Genie Funnel Animation & Fast Launchpad — 7 themes featuring Google Material You, zero Electron, zero Rainmeter, 100% open-source & AI-DIY friendly.*
 
 ![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-664AD4?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.2.4-664AD4?style=flat-square)
-![Size](https://img.shields.io/badge/Single%20Binary-~255%20KB-34C759?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.3.0-664AD4?style=flat-square)
+![Size](https://img.shields.io/badge/Single%20Binary-~306%20KB-34C759?style=flat-square)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(Built--in%20.NET%204.8)-5856D6?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-F5A623?style=flat-square)
 ![AI DIY](https://img.shields.io/badge/AI--DIY-Ready-FF6B3D?style=flat-square)
@@ -14,6 +14,9 @@
 ---
 
 ## 视觉预览 / Preview（默认 · 谷歌紫 Material You）
+
+### v1.3.0 液态玻璃小组件 + 极简右上状态栏 + 两列零滚动控制中心
+![DewDock v1.3.0 New Features Preview](docs/preview-v130.png)
 
 ### 悬空真倒影 Dock + 原生加粗大时钟（主题联动功能图标）
 ![DewDock Desktop Preview](docs/preview-v121.png)
@@ -39,11 +42,11 @@
 
 常见 Windows 桌面美化方案动辄打包整套 Electron / Chromium + Rainmeter + TranslucentTB，安装包上百兆、常驻多个后台进程。
 
-**DewDock 用纯原生 C# / WPF 编写，把「悬空真倒影 Dock + 桌面大时钟 + 秒开应用启动台 + 7 套主题控制中心」装进一个仅 ~255 KB 的单文件可执行程序中：**
+**DewDock 用纯原生 C# / WPF 编写，把「悬空真倒影 Dock + 桌面大时钟 + 右上天气/表盘小组件 + 神奇吸入动画 + 秒开应用启动台 + 7 套主题控制中心」装进一个仅 ~306 KB 的单文件可执行程序中：**
 
 | 特性对比 | **DewDock（本项目）** | 常见 Electron 桌面套件 | 传统多软件拼装 |
 | :--- | :--- | :--- | :--- |
-| **体积大小** | **~255 KB（单文件）** | 90 MB 安装包 / 350 MB+ 展开 | 50–150 MB（多个软件） |
+| **体积大小** | **~306 KB（单文件）** | 90 MB 安装包 / 350 MB+ 展开 | 50–150 MB（多个软件） |
 | **常驻进程数** | **1 个进程**（Dock + 时钟 + 启动台） | 5–10+ Chromium 渲染进程 | 3–4 个独立常驻进程 |
 | **运行依赖** | **零依赖**（调用系统自带 .NET 4.8） | 捆绑 Chromium / Node / mpv | 需分别安装并手动对齐 |
 | **联网与隐私** | **100% 本地离线、无登录、无广告** | 部分需登录/云同步 | 视组件而定 |
@@ -54,6 +57,14 @@
 
 ## 核心特性 / Features
 
+- **右上液态玻璃小组件 + 极简右上状态栏（v1.3.0 新增）**：
+  - **实时天气卡片**：免 API Key（Open-Meteo + IP 自动定位，支持手动改城市），含昼夜矢量天气图标、实时气温、高低温与渐变温度条；
+  - **苹果表盘模拟时钟**：1–12 刻度数字 + 60 分刻度 + 橙色秒针实时走动，支持解锁自由拖动与独立开关；
+  - **右上紧凑状态栏**：贴右上角避开居中灵动岛、不重复显示时间，集成网络、音量（点击静音 / 滚轮调音量）、笔记本电量（台式机自动隐藏）、启动台、搜索与控制中心。
+- **神奇吸入动画 + 运行状态圆点 + 自动检查更新（v1.3.0 新增）**：
+  - **神奇吸入（Genie）**：点击 Dock 图标通过 24 切片贝塞尔漏斗动画（60fps）收起或弹出窗口，动画中途再点可即时反演；无全局 DLL Hook，不影响资源管理器稳定；
+  - **运行状态指示圆点**：正在运行的应用图标下方自动显示主题色小药丸；
+  - **自动检查更新**：启动后静默检查 GitHub 最新 Release，弹窗支持一键下载替换并重启（也可在控制中心/托盘手动检查）。
 - **7 套统一尺寸主题 + 3 套无缺字柔化字体**：
   - 内置 **谷歌紫（Material You，默认）/ 琉璃暗（Liquid Glass）/ 黑白橙（Mono Coral）/ 奶油盒（Pastel Bento）/ 雾紫光（Iris Mist）/ 深色 / 浅色**；
   - 控制中心采用 Chrome 式 **三色圆饼主题色块 + 顶栏 3 格快捷卡片 + 内联 `− +` 步进器**，全部 7 套面板统一紧凑一屏免滚动；
@@ -147,6 +158,7 @@ DewDock/
 ├─ assets/
 │  └─ DewDock.ico                # Titanium Pro 应用图标
 ├─ docs/
+│  ├─ preview-v130.png           # v1.3.0 小组件、状态栏与两列零滚动控制中心预览
 │  ├─ preview-v121.png           # 桌面主视觉预览（谷歌紫）
 │  ├─ launchpad.png              # 应用启动台预览（谷歌紫）
 │  ├─ control-center-v121.png    # 控制中心预览（谷歌紫）
@@ -156,13 +168,17 @@ DewDock/
    ├─ Core/
    │  ├─ Config.cs               # config.ini、分组、别名与列表持久化
    │  ├─ NativeWin32.cs          # 桌面沉底、热键、窗口切回、一键清屏与备份
-   │  └─ ShellIconHelper.cs      # 高清图标提取、缓存、留白裁切与主题联动图标
+   │  ├─ ShellIconHelper.cs      # 高清图标提取、缓存、留白裁切与主题联动图标
+   │  └─ UpdateService.cs        # 异步检查 GitHub Release 与一键原地升级
    └─ UI/
       ├─ AppleTheme.cs           # 7 套界面风格、三色圆饼色块、3 套字体与细滚动条
       ├─ ClockWindow.cs          # 原生内置桌面大时钟（横纵位置持久记忆）
-      ├─ DockWindow.cs           # 悬空真倒影 Dock、自定义固定位与实时监听
+      ├─ DesktopWidgetsWindow.cs # 右上液态玻璃天气卡片与表盘模拟时钟
+      ├─ MiniStatusBarWindow.cs  # 右上极简状态栏（网络/音量/电量/快捷入口）
+      ├─ GenieAnimator.cs        # 24 切片贝塞尔神奇吸入与中途反演动画
+      ├─ DockWindow.cs           # 悬空真倒影 Dock、运行圆点与实时监听
       ├─ LaunchpadWindow.cs      # 秒开多风格应用启动台、分组与搜索
-      ├─ ControlCenterWindow.cs  # 统一紧凑一屏控制中心
+      ├─ ControlCenterWindow.cs  # 统一紧凑两列零滚动控制中心
       └─ OrderManagerWindow.cs   # 拖拽排序与显示控制窗口
 ```
 

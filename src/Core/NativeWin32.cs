@@ -270,7 +270,7 @@ namespace DewDock.Core
             return (sp > 0) ? rest.Substring(0, sp) : rest;
         }
 
-        private static bool BringWindowToFront(IntPtr hWnd)
+        public static bool BringWindowToFront(IntPtr hWnd)
         {
             if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
             try
@@ -327,6 +327,12 @@ namespace DewDock.Core
         /// </summary>
         public static bool TryFocusRunningApp(string resolvedExePath, string targetArgs, string appName, bool matchExplorerWindow = false)
         {
+            IntPtr h = FindRunningAppWindow(resolvedExePath, targetArgs, appName, matchExplorerWindow);
+            return (h != IntPtr.Zero) && BringWindowToFront(h);
+        }
+
+        public static IntPtr FindRunningAppWindow(string resolvedExePath, string targetArgs, string appName, bool matchExplorerWindow = false)
+        {
             uint myPid = (uint)Process.GetCurrentProcess().Id;
 
             if (matchExplorerWindow)
@@ -350,7 +356,7 @@ namespace DewDock.Core
                     }
                     return true;
                 }, IntPtr.Zero);
-                return (explorerHwnd != IntPtr.Zero) && BringWindowToFront(explorerHwnd);
+                return explorerHwnd;
             }
 
             string targetFull = "";
@@ -485,7 +491,48 @@ namespace DewDock.Core
             }, IntPtr.Zero);
 
             IntPtr winner = (exactPathMatch != IntPtr.Zero) ? exactPathMatch : ((procNameMatch != IntPtr.Zero) ? procNameMatch : uwpMatch);
-            return (winner != IntPtr.Zero) && BringWindowToFront(winner);
+            return winner;
+        }
+
+        /// <summary>
+        /// Fast single-pass enumeration of all visible/minimized top-level window executable names (for Dock running indicator dots).
+        /// </summary>
+        public static HashSet<string> GetRunningTopLevelProcNames(out bool hasExplorerWindow)
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool hasExp = false;
+            uint myPid = (uint)Process.GetCurrentProcess().Id;
+            try
+            {
+                EnumWindows((h, l) =>
+                {
+                    if (!IsWindowVisible(h)) return true;
+                    uint pid;
+                    GetWindowThreadProcessId(h, out pid);
+                    if (pid == 0 || pid == myPid) return true;
+                    long ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
+                    if ((ex & WS_EX_TOOLWINDOW) != 0) return true;
+                    if (GetWindow(h, GW_OWNER) != IntPtr.Zero) return true;
+                    int cloaked = 0;
+                    try { DwmGetWindowAttribute(h, 14, out cloaked, 4); } catch { }
+                    if (cloaked != 0) return true;
+                    var clsSb = new StringBuilder(64);
+                    GetClassName(h, clsSb, 64);
+                    string cls = clsSb.ToString();
+                    if (cls == "CabinetWClass") { hasExp = true; return true; }
+                    if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return true;
+                    var titleSb = new StringBuilder(128);
+                    GetWindowText(h, titleSb, 128);
+                    if (string.IsNullOrWhiteSpace(titleSb.ToString())) return true;
+                    string p = GetProcessExePath(pid);
+                    string nm = !string.IsNullOrEmpty(p) ? Path.GetFileNameWithoutExtension(p) : "";
+                    if (!string.IsNullOrEmpty(nm)) set.Add(nm);
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+            hasExplorerWindow = hasExp;
+            return set;
         }
 
         public static void PinWindowToDesktopBottom(IntPtr hwnd)

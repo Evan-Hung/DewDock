@@ -148,6 +148,16 @@ namespace DewDock.Core
             return meta != null && meta.IsDirectoryTarget;
         }
 
+        public static bool TryResolveShortcut(string lnkPath, out string targetPath, out string arguments)
+        {
+            targetPath = null;
+            arguments = null;
+            var meta = GetShortcutMeta(lnkPath);
+            if (meta == null || string.IsNullOrEmpty(meta.TargetPath)) return false;
+            targetPath = meta.TargetPath;
+            return true;
+        }
+
         private static BitmapSource TryLoadDirectIcoOrTarget(string lnkPath, out string resolvedTarget)
         {
             resolvedTarget = null;

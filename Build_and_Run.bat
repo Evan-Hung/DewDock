@@ -32,8 +32,12 @@ if exist "%ROOT%assets\DewDock.ico" set "ICON_ARG=/win32icon:"%ROOT%assets\DewDo
   "%ROOT%src\Core\Config.cs" ^
   "%ROOT%src\Core\NativeWin32.cs" ^
   "%ROOT%src\Core\ShellIconHelper.cs" ^
+  "%ROOT%src\Core\UpdateService.cs" ^
   "%ROOT%src\UI\AppleTheme.cs" ^
   "%ROOT%src\UI\ClockWindow.cs" ^
+  "%ROOT%src\UI\GenieAnimator.cs" ^
+  "%ROOT%src\UI\DesktopWidgetsWindow.cs" ^
+  "%ROOT%src\UI\MiniStatusBarWindow.cs" ^
   "%ROOT%src\UI\OrderManagerWindow.cs" ^
   "%ROOT%src\UI\ControlCenterWindow.cs" ^
   "%ROOT%src\UI\LaunchpadWindow.cs" ^

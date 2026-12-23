@@ -240,11 +240,15 @@ namespace DewDock.UI
             stack.Children.Add(cDock);
 
             // Section 3: 桌面时钟
-            stack.Children.Add(secHdr("桌面时钟", 8));
+            stack.Children.Add(secHdr("桌面时钟", 7));
             var cClk = tonalBox(6);
             var ck = new StackPanel();
-            ck.Children.Add(MakeToggleRow("显示时钟", _dock.Config.ShowClock, v => _dock.SetShowClock(v), topPad: 1));
-            ck.Children.Add(MakeToggleRow("锁定时钟", _dock.Config.ClockLocked, v => _dock.SetClockLocked(v), topPad: 1));
+            var clkToggleGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 3) };
+            clkToggleGrid.Children.Add(MakeToggleRow("显示时钟", _dock.Config.ShowClock, v => _dock.SetShowClock(v), topPad: 1));
+            var lockClkRow = MakeToggleRow("锁定时钟", _dock.Config.ClockLocked, v => _dock.SetClockLocked(v), topPad: 1);
+            lockClkRow.Margin = new Thickness(10, 1, 0, 3);
+            clkToggleGrid.Children.Add(lockClkRow);
+            ck.Children.Add(clkToggleGrid);
             ck.Children.Add(makeStepperRow("时钟大小", ((int)Math.Round(_dock.Config.ClockFontSize)) + " px",
                 () => { double nv = Math.Max(48, Math.Round(_dock.Config.ClockFontSize) - 8); _dock.SetClockFontSize(nv); return ((int)nv) + " px"; },
                 () => { double nv = Math.Min(140, Math.Round(_dock.Config.ClockFontSize) + 8); _dock.SetClockFontSize(nv); return ((int)nv) + " px"; }));
@@ -380,16 +384,68 @@ namespace DewDock.UI
             cClk.Child = ck;
             stack.Children.Add(cClk);
 
-            // Section 4: 工具与选项
-            stack.Children.Add(secHdr("工具与选项", 9));
+            // Section 4: 工具与小组件 (2-Column Compact Toggle Chips — Zero Scrollbar)
+            stack.Children.Add(secHdr("工具与小组件", 8));
             var cOpt = tonalBox(5);
-            var op = new StackPanel();
-            op.Children.Add(MakeToggleRow("点击切回窗口", _dock.Config.FocusRunningApp, v => _dock.SetFocusRunningApp(v), topPad: 2));
-            op.Children.Add(MakeToggleRow("自由拖动 Dock", _dock.Config.AllowFreeDrag, v => _dock.SetAllowFreeDrag(v), topPad: 2));
-            op.Children.Add(MakeToggleRow("开机自启", _dock.IsAutoStartEnabled(), v => _dock.SetAutoStart(v), topPad: 2));
-            op.Children.Add(MakeToggleRow("仅显示首屏", _dock.Config.FrequentOnly, v => _dock.SetFrequentOnly(v), topPad: 2));
-            op.Children.Add(MakeToggleRow("玻璃底座", _dock.Config.ShowBackdropPill, v => _dock.SetBackdropPill(v), topPad: 2));
-            cOpt.Child = op;
+            var chipGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+            Func<string, bool, Action<bool>, Border> makeToggleChip = (label, initial, onChanged) =>
+            {
+                bool state = initial;
+                var chip = new Border
+                {
+                    Height = 26,
+                    CornerRadius = new CornerRadius(9),
+                    Margin = new Thickness(2),
+                    Padding = new Thickness(8, 0, 7, 0),
+                    Cursor = Cursors.Hand,
+                    BorderThickness = new Thickness(1)
+                };
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var chipDot = new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+                var lbl = new TextBlock { Text = label, FontFamily = AppleTheme.FontCN, FontSize = 11.4, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                Grid.SetColumn(chipDot, 0); Grid.SetColumn(lbl, 1);
+                row.Children.Add(chipDot); row.Children.Add(lbl);
+                chip.Child = row;
+                Color accC = (accent is SolidColorBrush) ? ((SolidColorBrush)accent).Color : Color.FromRgb(103, 80, 164);
+                Action applyVisual = () =>
+                {
+                    if (state)
+                    {
+                        chip.Background = accentSoft;
+                        chip.BorderBrush = new SolidColorBrush(Color.FromArgb(90, accC.R, accC.G, accC.B));
+                        chipDot.Fill = accent;
+                        lbl.Foreground = accentFg;
+                        lbl.FontWeight = FontWeights.SemiBold;
+                    }
+                    else
+                    {
+                        chip.Background = circBg;
+                        chip.BorderBrush = circBorder;
+                        chipDot.Fill = new SolidColorBrush(Color.FromArgb(90, 140, 145, 160));
+                        lbl.Foreground = muted;
+                        lbl.FontWeight = FontWeights.Normal;
+                    }
+                };
+                applyVisual();
+                chip.MouseLeftButtonDown += (s, e) => { e.Handled = true; };
+                chip.MouseLeftButtonUp += (s, e) => { state = !state; applyVisual(); onChanged(state); e.Handled = true; };
+                return chip;
+            };
+            chipGrid.Children.Add(makeToggleChip("天气卡片", _dock.Config.ShowWeatherWidget, v => _dock.SetShowWeatherWidget(v)));
+            chipGrid.Children.Add(makeToggleChip("表盘时钟", _dock.Config.ShowAnalogClockWidget, v => _dock.SetShowAnalogClockWidget(v)));
+            chipGrid.Children.Add(makeToggleChip("右上状态栏", _dock.Config.ShowMiniStatusBar, v => _dock.SetShowMiniStatusBar(v)));
+            chipGrid.Children.Add(makeToggleChip("锁定小组件", _dock.Config.WidgetsLocked, v => _dock.SetWidgetsLocked(v)));
+            chipGrid.Children.Add(makeToggleChip("神奇吸入", _dock.Config.EnableGenieAnimation, v => _dock.SetEnableGenieAnimation(v)));
+            chipGrid.Children.Add(makeToggleChip("运行圆点", _dock.Config.ShowRunningDots, v => _dock.SetShowRunningDots(v)));
+            chipGrid.Children.Add(makeToggleChip("点击切回", _dock.Config.FocusRunningApp, v => _dock.SetFocusRunningApp(v)));
+            chipGrid.Children.Add(makeToggleChip("拖动 Dock", _dock.Config.AllowFreeDrag, v => _dock.SetAllowFreeDrag(v)));
+            chipGrid.Children.Add(makeToggleChip("开机自启", _dock.IsAutoStartEnabled(), v => _dock.SetAutoStart(v)));
+            chipGrid.Children.Add(makeToggleChip("自动查更新", _dock.Config.AutoCheckUpdates, v => _dock.SetAutoCheckUpdates(v)));
+            chipGrid.Children.Add(makeToggleChip("仅显首屏", _dock.Config.FrequentOnly, v => _dock.SetFrequentOnly(v)));
+            chipGrid.Children.Add(makeToggleChip("玻璃底座", _dock.Config.ShowBackdropPill, v => _dock.SetBackdropPill(v)));
+            cOpt.Child = chipGrid;
             stack.Children.Add(cOpt);
 
             // Section 5: 快捷行
@@ -397,10 +453,13 @@ namespace DewDock.UI
             var ac = new StackPanel();
             int newCnt = _dock.NewAppCount;
             string orderTitle = (newCnt > 0) ? ("图标排序 · " + newCnt + " 项") : "图标排序与隐藏";
+            string cityLabel = string.IsNullOrWhiteSpace(_dock.Config.WeatherCity) || string.Equals(_dock.Config.WeatherCity, "Auto", StringComparison.OrdinalIgnoreCase) ? "自动" : _dock.Config.WeatherCity;
             ac.Children.Add(AppleTheme.MakeActionRow("★", orderTitle, "›", () => { SafeClose(); _dock.OpenOrderManager(); }));
+            ac.Children.Add(AppleTheme.MakeActionRow("☁", "天气城市 · " + cityLabel, "›", () => { SafeClose(); _dock.PromptWeatherCity(); }));
             ac.Children.Add(AppleTheme.MakeActionRow("⌖", "Dock 与时钟居中", "", () => { _dock.ResetHorizontalCenter(); _dock.ResetClockPosition(); }));
             ac.Children.Add(AppleTheme.MakeActionRow("⊞", "桌面原图标", "", () => { SafeClose(); _dock.ToggleDesktopIcons(); }));
             ac.Children.Add(AppleTheme.MakeActionRow("👁", "隐藏 Dock", "Alt+Shift+H", () => { SafeClose(); _dock.ToggleDockVisibilityOnly(); }));
+            ac.Children.Add(AppleTheme.MakeActionRow("↑", "检查更新 · v" + DewDock.Core.AppConfig.AppVersion, "", () => { SafeClose(); _dock.ManualCheckUpdates(); }, accent: true));
             cAct.Child = ac;
             stack.Children.Add(cAct);
 

@@ -8,6 +8,8 @@ namespace DewDock.Core
 {
     public class AppConfig
     {
+        public const string AppVersion = "1.3.0";
+
         // Dock settings
         public double IconSize = 52.0;
         public double BottomOffset = 78.0;
@@ -41,6 +43,19 @@ namespace DewDock.Core
         public bool IncludePublicDesktop = true;
         public bool ExcludeFolderShortcuts = true;
         public string ArchiveAppsDir = "";        // Optional folder for archived/infrequent apps (default: <appRoot>\archive_apps)
+
+        // v1.3.0 Desktop Widgets, Mini Status Bar, Genie Animation, Running Dots & Auto-Update
+        public bool ShowWeatherWidget = true;
+        public bool ShowAnalogClockWidget = true;
+        public bool ShowMiniStatusBar = true;
+        public string WeatherCity = "Auto";
+        public bool WidgetsLocked = true;
+        public double WidgetsRightMargin = 22.0;
+        public double WidgetsTopMargin = 46.0;
+        public bool EnableGenieAnimation = true;
+        public bool ShowRunningDots = true;
+        public bool AutoCheckUpdates = true;
+        public string IgnoredUpdateVersion = "";
 
         public static AppConfig Load(string path)
         {
@@ -83,6 +98,17 @@ namespace DewDock.Core
                         case "IncludePublicDesktop": bool.TryParse(v, out cfg.IncludePublicDesktop); break;
                         case "ExcludeFolderShortcuts": bool.TryParse(v, out cfg.ExcludeFolderShortcuts); break;
                         case "ArchiveAppsDir": cfg.ArchiveAppsDir = v; break;
+                        case "ShowWeatherWidget": bool.TryParse(v, out cfg.ShowWeatherWidget); break;
+                        case "ShowAnalogClockWidget": bool.TryParse(v, out cfg.ShowAnalogClockWidget); break;
+                        case "ShowMiniStatusBar": bool.TryParse(v, out cfg.ShowMiniStatusBar); break;
+                        case "WeatherCity": if (!string.IsNullOrWhiteSpace(v)) cfg.WeatherCity = v.Trim(); break;
+                        case "WidgetsLocked": bool.TryParse(v, out cfg.WidgetsLocked); break;
+                        case "WidgetsRightMargin": double.TryParse(v, out cfg.WidgetsRightMargin); break;
+                        case "WidgetsTopMargin": double.TryParse(v, out cfg.WidgetsTopMargin); break;
+                        case "EnableGenieAnimation": bool.TryParse(v, out cfg.EnableGenieAnimation); break;
+                        case "ShowRunningDots": bool.TryParse(v, out cfg.ShowRunningDots); break;
+                        case "AutoCheckUpdates": bool.TryParse(v, out cfg.AutoCheckUpdates); break;
+                        case "IgnoredUpdateVersion": cfg.IgnoredUpdateVersion = v; break;
                     }
                 }
             }
@@ -123,6 +149,17 @@ namespace DewDock.Core
                 sb.AppendLine("IncludePublicDesktop=" + IncludePublicDesktop);
                 sb.AppendLine("ExcludeFolderShortcuts=" + ExcludeFolderShortcuts);
                 sb.AppendLine("ArchiveAppsDir=" + (ArchiveAppsDir ?? ""));
+                sb.AppendLine("ShowWeatherWidget=" + ShowWeatherWidget);
+                sb.AppendLine("ShowAnalogClockWidget=" + ShowAnalogClockWidget);
+                sb.AppendLine("ShowMiniStatusBar=" + ShowMiniStatusBar);
+                sb.AppendLine("WeatherCity=" + (string.IsNullOrWhiteSpace(WeatherCity) ? "Auto" : WeatherCity));
+                sb.AppendLine("WidgetsLocked=" + WidgetsLocked);
+                sb.AppendLine("WidgetsRightMargin=" + WidgetsRightMargin.ToString("F1"));
+                sb.AppendLine("WidgetsTopMargin=" + WidgetsTopMargin.ToString("F1"));
+                sb.AppendLine("EnableGenieAnimation=" + EnableGenieAnimation);
+                sb.AppendLine("ShowRunningDots=" + ShowRunningDots);
+                sb.AppendLine("AutoCheckUpdates=" + AutoCheckUpdates);
+                sb.AppendLine("IgnoredUpdateVersion=" + (IgnoredUpdateVersion ?? ""));
                 File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
             }
             catch { }

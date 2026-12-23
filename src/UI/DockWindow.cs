@@ -62,6 +62,11 @@ namespace DewDock.UI
         public int NewAppCount { get { return _newApps.Count; } }
 
         private ClockWindow _clockWindow;
+        private DesktopWidgetsWindow _widgetsWindow;
+        private MiniStatusBarWindow _miniStatusBar;
+        private DispatcherTimer _runningTimer;
+        private readonly Dictionary<string, Tuple<Border, string, string>> _runningDots = new Dictionary<string, Tuple<Border, string, string>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, FrameworkElement> _slotAnchors = new Dictionary<string, FrameworkElement>(StringComparer.OrdinalIgnoreCase);
         private ControlCenterWindow _activeControlCenter;
         private LaunchpadWindow _activeLaunchpad;
         private Forms.NotifyIcon _trayIcon;
@@ -159,6 +164,26 @@ namespace DewDock.UI
             _clockWindow = new ClockWindow(Config, SaveConfigPublic);
             if (Config.ShowClock) _clockWindow.Show();
 
+            // Launch v1.3.0 Desktop Widgets (Weather + Analog Clock) & Top-Right Mini Status Bar
+            _widgetsWindow = new DesktopWidgetsWindow(Config, SaveConfigPublic);
+            if (Config.ShowWeatherWidget || Config.ShowAnalogClockWidget) _widgetsWindow.Show();
+            _miniStatusBar = new MiniStatusBarWindow(this);
+            if (Config.ShowMiniStatusBar) _miniStatusBar.Show();
+
+            // Periodic lightweight check for running app indicator dots
+            _runningTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+            _runningTimer.Tick += (s, e) => UpdateRunningDots();
+            _runningTimer.Start();
+            UpdateRunningDots();
+
+            // Delayed non-blocking startup update check (8s after launch)
+            if (Config.AutoCheckUpdates)
+            {
+                var upTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+                upTimer.Tick += (s, e) => { upTimer.Stop(); CheckUpdatesInternal(manual: false); };
+                upTimer.Start();
+            }
+
             // Apply initial minimalist desktop preferences
             if (Config.AutoHideTaskbar) NativeWin32.SetTaskbarAutoHide(true);
             if (Config.HideDesktopIcons) NativeWin32.SetDesktopIconsHidden(true);
@@ -216,6 +241,7 @@ namespace DewDock.UI
             m.Items.Add(new Forms.ToolStripSeparator());
             m.Items.Add("图标排序...", null, (s, e) => Dispatcher.Invoke(new Action(OpenOrderManager)));
             m.Items.Add("刷新图标", null, (s, e) => Dispatcher.Invoke(new Action(RefreshDesktopApps)));
+            m.Items.Add("检查更新 (v" + AppConfig.AppVersion + ")", null, (s, e) => Dispatcher.Invoke(new Action(ManualCheckUpdates)));
             m.Items.Add("自定义目录 · Dock", null, (s, e) => { try { Directory.CreateDirectory(_customAppsDir); Process.Start("explorer.exe", "\"" + _customAppsDir + "\""); } catch { } });
             m.Items.Add("仅启动台目录", null, (s, e) => { try { Directory.CreateDirectory(_launchpadAppsDir); Process.Start("explorer.exe", "\"" + _launchpadAppsDir + "\""); } catch { } });
             m.Items.Add(new Forms.ToolStripSeparator());
@@ -243,7 +269,10 @@ namespace DewDock.UI
             catch { }
             if (_activeLaunchpad != null) { try { _activeLaunchpad.ForceClose(); } catch { } _activeLaunchpad = null; }
             if (_delayedIconRetry != null) { _delayedIconRetry.Stop(); _delayedIconRetry = null; }
+            if (_runningTimer != null) { _runningTimer.Stop(); _runningTimer = null; }
             if (_clockWindow != null) { try { _clockWindow.Close(); } catch { } _clockWindow = null; }
+            if (_widgetsWindow != null) { try { _widgetsWindow.Close(); } catch { } _widgetsWindow = null; }
+            if (_miniStatusBar != null) { try { _miniStatusBar.Close(); } catch { } _miniStatusBar = null; }
             if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); _trayIcon = null; }
         }
 
@@ -443,6 +472,8 @@ namespace DewDock.UI
             SaveConfigPublic();
             PopulateItems(true);
             InvalidateLaunchpad();
+            if (_widgetsWindow != null) _widgetsWindow.RebuildUI();
+            if (_miniStatusBar != null) _miniStatusBar.RebuildUI();
         }
         public void SetFontPreset(string preset)
         {
@@ -497,6 +528,185 @@ namespace DewDock.UI
             if (_clockWindow != null) _clockWindow.ApplySettings();
         }
 
+        public void SetShowWeatherWidget(bool show)
+        {
+            Config.ShowWeatherWidget = show; SaveConfigPublic(); SyncWidgetsVisibility();
+            if (show && _widgetsWindow != null) _widgetsWindow.RefreshWeatherAsync();
+        }
+        public void SetShowAnalogClockWidget(bool show) { Config.ShowAnalogClockWidget = show; SaveConfigPublic(); SyncWidgetsVisibility(); }
+        public void SetWidgetsLocked(bool locked) { Config.WidgetsLocked = locked; SaveConfigPublic(); if (_widgetsWindow != null) _widgetsWindow.ApplyClickThrough(); }
+        public void SetShowMiniStatusBar(bool show)
+        {
+            Config.ShowMiniStatusBar = show; SaveConfigPublic();
+            if (_miniStatusBar == null) return;
+            if (show && !_inOriginalMode) { _miniStatusBar.RebuildUI(); _miniStatusBar.Show(); }
+            else _miniStatusBar.Hide();
+        }
+        public void SetEnableGenieAnimation(bool v) { Config.EnableGenieAnimation = v; SaveConfigPublic(); }
+        public void SetShowRunningDots(bool v) { Config.ShowRunningDots = v; SaveConfigPublic(); UpdateRunningDots(); }
+        public void SetAutoCheckUpdates(bool v) { Config.AutoCheckUpdates = v; SaveConfigPublic(); }
+
+        private void SyncWidgetsVisibility()
+        {
+            if (_widgetsWindow == null) return;
+            if ((Config.ShowWeatherWidget || Config.ShowAnalogClockWidget) && !_inOriginalMode)
+            {
+                _widgetsWindow.RebuildUI();
+                _widgetsWindow.Show();
+            }
+            else _widgetsWindow.Hide();
+        }
+
+        public void PromptWeatherCity()
+        {
+            var dlg = new Window
+            {
+                Title = "设置天气城市", Width = 340, SizeToContent = SizeToContent.Height,
+                WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen, Topmost = true, ShowInTaskbar = false,
+                FontFamily = AppleTheme.FontCN
+            };
+            var card = new Border { CornerRadius = new CornerRadius(18), Background = AppleTheme.PanelBg, BorderBrush = AppleTheme.BorderRim, BorderThickness = new Thickness(1), Margin = new Thickness(12), Padding = new Thickness(16), Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Opacity = 0.45, Color = Colors.Black } };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock { Text = "天气城市（输入 Auto 自动定位）", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary, Margin = new Thickness(0, 0, 0, 10) });
+            var tb = new TextBox { Text = Config.WeatherCity ?? "Auto", FontSize = 13, Padding = new Thickness(8, 6, 8, 6), Background = AppleTheme.CardBg, Foreground = AppleTheme.TextPrimary, BorderBrush = AppleTheme.AccentBorder, BorderThickness = new Thickness(1) };
+            sp.Children.Add(tb);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            var bCancel = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(12, 6, 12, 6), Background = AppleTheme.CardBg, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 8, 0), Child = new TextBlock { Text = "取消", FontSize = 12, Foreground = AppleTheme.TextPrimary } };
+            var bOk = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(14, 6, 14, 6), Background = AppleTheme.Accent, Cursor = Cursors.Hand, Child = new TextBlock { Text = "确定", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White } };
+            bCancel.MouseLeftButtonUp += (s, e) => dlg.Close();
+            Action apply = () =>
+            {
+                string val = (tb.Text ?? "").Trim();
+                Config.WeatherCity = string.IsNullOrEmpty(val) ? "Auto" : val;
+                SaveConfigPublic();
+                if (_widgetsWindow != null) _widgetsWindow.RefreshWeatherAsync();
+                dlg.Close();
+            };
+            bOk.MouseLeftButtonUp += (s, e) => apply();
+            tb.KeyDown += (s, e) => { if (e.Key == Key.Enter) apply(); else if (e.Key == Key.Escape) dlg.Close(); };
+            row.Children.Add(bCancel); row.Children.Add(bOk);
+            sp.Children.Add(row);
+            card.Child = sp; dlg.Content = card;
+            dlg.Loaded += (s, e) => { tb.Focus(); tb.SelectAll(); };
+            dlg.ShowDialog();
+        }
+
+        public void ManualCheckUpdates() { CheckUpdatesInternal(manual: true); }
+
+        private void CheckUpdatesInternal(bool manual)
+        {
+            UpdateService.CheckForUpdatesAsync(AppConfig.AppVersion, (info, msg) =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (info != null)
+                    {
+                        if (!manual && string.Equals(Config.IgnoredUpdateVersion, info.Version, StringComparison.OrdinalIgnoreCase))
+                            return;
+                        string curExe = "";
+                        try { curExe = Process.GetCurrentProcess().MainModule.FileName; } catch { }
+                        UpdateService.ShowUpdateDialog(info, AppConfig.AppVersion, curExe,
+                            skipVer => { Config.IgnoredUpdateVersion = skipVer; SaveConfigPublic(); },
+                            () => ShutdownCompletely());
+                    }
+                    else if (manual && !string.IsNullOrEmpty(msg))
+                    {
+                        if (_trayIcon != null) _trayIcon.ShowBalloonTip(2500, "DewDock 检查更新", msg, Forms.ToolTipIcon.Info);
+                        else MessageBox.Show(msg, "DewDock 检查更新", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                }));
+            });
+        }
+
+        private string ResolveProcHint(DockItemData item)
+        {
+            try
+            {
+                if (item == null || string.IsNullOrEmpty(item.FullPath)) return "";
+                string target = item.FullPath;
+                if (target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && File.Exists(target))
+                {
+                    string resolved, args;
+                    if (ShellIconHelper.TryResolveShortcut(target, out resolved, out args) && !string.IsNullOrEmpty(resolved))
+                        target = resolved;
+                }
+                string fn = Path.GetFileNameWithoutExtension(target) ?? "";
+                if (string.Equals(fn, "explorer", StringComparison.OrdinalIgnoreCase)) return "";
+                return fn;
+            }
+            catch { return ""; }
+        }
+
+        private void UpdateRunningDots()
+        {
+            if (_runningDots.Count == 0) return;
+            if (!Config.ShowRunningDots)
+            {
+                foreach (var kv in _runningDots) kv.Value.Item1.Visibility = Visibility.Collapsed;
+                return;
+            }
+            bool hasExp;
+            var running = NativeWin32.GetRunningTopLevelProcNames(out hasExp);
+            foreach (var kv in _runningDots)
+            {
+                var dot = kv.Value.Item1;
+                string proc = kv.Value.Item2;
+                string special = kv.Value.Item3;
+                bool isRunning = (special == "EXPLORER") ? hasExp : (!string.IsNullOrEmpty(proc) && running.Contains(proc));
+                dot.Visibility = isRunning ? Visibility.Visible : Visibility.Collapsed;
+                if (isRunning) dot.Background = AppleTheme.Accent;
+            }
+        }
+
+        private Point GetIconScreenDipCenter(DockItemData item)
+        {
+            FrameworkElement fe;
+            if (item != null && !string.IsNullOrEmpty(item.Name) && _slotAnchors.TryGetValue(item.Name, out fe) && fe != null)
+            {
+                try
+                {
+                    var ptPx = fe.PointToScreen(new Point(fe.ActualWidth * 0.5, IconTopPad + Config.IconSize * 0.5));
+                    var src = PresentationSource.FromVisual(this);
+                    double sx = (src != null && src.CompositionTarget != null) ? src.CompositionTarget.TransformFromDevice.M11 : 1.0;
+                    double sy = (src != null && src.CompositionTarget != null) ? src.CompositionTarget.TransformFromDevice.M22 : 1.0;
+                    return new Point(ptPx.X * sx, ptPx.Y * sy);
+                }
+                catch { }
+            }
+            return new Point(Left + Width * 0.5, Top + Height * 0.5);
+        }
+
+        private bool TryToggleOrFocusWithGenie(DockItemData item, string runFile, string runArgs, bool matchExplorerWindow)
+        {
+            IntPtr hwnd = NativeWin32.FindRunningAppWindow(runFile, runArgs, item.Name, matchExplorerWindow);
+            if (hwnd == IntPtr.Zero) return false;
+
+            Point iconCenter = GetIconScreenDipCenter(item);
+            if (GenieAnimator.IsAnimating(hwnd))
+            {
+                GenieAnimator.TryReverseActive(hwnd, null, () => NativeWin32.BringWindowToFront(hwnd));
+                return true;
+            }
+
+            if (Config.EnableGenieAnimation)
+            {
+                bool isMin = NativeWin32.IsIconic(hwnd);
+                IntPtr fg = NativeWin32.GetForegroundWindow();
+                if (!isMin && fg == hwnd)
+                {
+                    GenieAnimator.AnimateMinimizeToDock(hwnd, iconCenter, Config.IconSize, null);
+                    return true;
+                }
+                if (isMin)
+                {
+                    GenieAnimator.AnimateRestoreFromDock(hwnd, iconCenter, Config.IconSize, () => NativeWin32.BringWindowToFront(hwnd));
+                    return true;
+                }
+            }
+            return NativeWin32.BringWindowToFront(hwnd);
+        }
+
         public void ToggleDockVisibilityOnly()
         {
             if (_inOriginalMode) { ToggleMinimalVsOriginalMode(); return; }
@@ -514,6 +724,8 @@ namespace DewDock.UI
                 Visibility = Visibility.Hidden;
                 _userHiddenDockOnly = false;
                 if (_clockWindow != null) _clockWindow.Hide();
+                if (_widgetsWindow != null) _widgetsWindow.Hide();
+                if (_miniStatusBar != null) _miniStatusBar.Hide();
                 NativeWin32.SetTaskbarAutoHide(false);
                 NativeWin32.SetDesktopIconsHidden(false);
                 if (_trayIcon != null) _trayIcon.ShowBalloonTip(2500, "已切换回原始原生桌面", "随时再按 Alt+Shift+D 立刻回到 DewDock 极简模式！", Forms.ToolTipIcon.Info);
@@ -526,6 +738,8 @@ namespace DewDock.UI
                 Visibility = Visibility.Visible;
                 PinBottom();
                 if (_clockWindow != null && Config.ShowClock) { _clockWindow.ApplySettings(); _clockWindow.Show(); }
+                SyncWidgetsVisibility();
+                if (_miniStatusBar != null && Config.ShowMiniStatusBar) { _miniStatusBar.RebuildUI(); _miniStatusBar.Show(); }
             }
         }
 
@@ -1397,6 +1611,8 @@ namespace DewDock.UI
             _leftPanel.Children.Clear();
             _scrollPanel.Children.Clear();
             _rightPanel.Children.Clear();
+            _runningDots.Clear();
+            _slotAnchors.Clear();
 
             string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             string explorerExe = Path.Combine(winDir, "explorer.exe");
@@ -1568,6 +1784,24 @@ namespace DewDock.UI
             };
             RenderOptions.SetBitmapScalingMode(mainImg, BitmapScalingMode.HighQuality);
             stack.Children.Add(mainImg);
+
+            // Subtle macOS-style running indicator pill dot (shown when app has an open window)
+            var runDot = new Border
+            {
+                Width = 6, Height = 3.2, CornerRadius = new CornerRadius(1.6),
+                Background = AppleTheme.Accent,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 1, 0, 0),
+                Visibility = Visibility.Collapsed,
+                IsHitTestVisible = false
+            };
+            stack.Children.Add(runDot);
+            if (!string.IsNullOrEmpty(item.Name) && item.SpecialAction != "SETTINGS" && item.SpecialAction != "LAUNCHPAD")
+            {
+                string procHint = ResolveProcHint(item);
+                _runningDots[item.Name] = Tuple.Create(runDot, procHint, item.SpecialAction ?? "");
+                _slotAnchors[item.Name] = slot;
+            }
 
             var reflShift = new TranslateTransform(0, 0);
             var reflGroup = new TransformGroup(); reflGroup.Children.Add(new ScaleTransform(1.0, -1.0)); reflGroup.Children.Add(reflShift);
@@ -1873,7 +2107,7 @@ namespace DewDock.UI
                 if (item.SpecialAction == "EXPLORER")
                 {
                     if (Config.FocusRunningApp && !asAdmin && !forceNewInstance &&
-                        NativeWin32.TryFocusRunningApp(null, null, item.Name, matchExplorerWindow: true))
+                        TryToggleOrFocusWithGenie(item, null, null, matchExplorerWindow: true))
                         return;
                     Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
                     return;
@@ -1881,7 +2115,7 @@ namespace DewDock.UI
                 if (item.SpecialAction == "TASKMGR")
                 {
                     if (Config.FocusRunningApp && !asAdmin && !forceNewInstance &&
-                        NativeWin32.TryFocusRunningApp(item.FullPath, null, item.Name))
+                        TryToggleOrFocusWithGenie(item, item.FullPath, null, matchExplorerWindow: false))
                         return;
                     Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true, Verb = asAdmin ? "runas" : "" });
                     return;
@@ -1926,10 +2160,10 @@ namespace DewDock.UI
                         catch { }
                     }
 
-                    // Focus existing visible/minimized app window if enabled (unless Shift/Admin forces new instance, or target is .url)
+                    // Focus or Genie-toggle existing visible/minimized app window if enabled (unless Shift/Admin forces new instance, or target is .url)
                     if (Config.FocusRunningApp && !asAdmin && !forceNewInstance && ext != ".url")
                     {
-                        if (NativeWin32.TryFocusRunningApp(runFile, runArgs, item.Name))
+                        if (TryToggleOrFocusWithGenie(item, runFile, runArgs, matchExplorerWindow: false))
                             return;
                     }
 

@@ -53,6 +53,23 @@ namespace DewDock
                 dock.RenderHoverCheckPreview(args[1]);
                 return;
             }
+            if (args.Length >= 2 && args[0] == "--render-widgets")
+            {
+                var app = new Application();
+                var cfg = new AppConfig();
+                if (args.Length >= 3) { cfg.Theme = args[2]; AppleTheme.CurrentStyle = args[2]; }
+                var w = new DesktopWidgetsWindow(cfg, null, previewOnly: true);
+                w.RenderStandalonePreview(args[1]);
+                return;
+            }
+            if (args.Length >= 2 && args[0] == "--render-statusbar")
+            {
+                var app = new Application();
+                if (args.Length >= 3) AppleTheme.CurrentStyle = args[2];
+                var sb = new MiniStatusBarWindow(null, previewOnly: true);
+                sb.RenderStandalonePreview(args[1]);
+                return;
+            }
 
             bool createdNew;
             using (var mutex = new Mutex(true, "DewDock_OpenSource_SingleInstance_Mutex", out createdNew))
