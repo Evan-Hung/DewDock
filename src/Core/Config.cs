@@ -8,7 +8,7 @@ namespace DewDock.Core
 {
     public class AppConfig
     {
-        public const string AppVersion = "1.3.1";
+        public const string AppVersion = "1.3.2";
 
         // Dock settings
         public double IconSize = 52.0;

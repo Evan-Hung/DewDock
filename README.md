@@ -5,7 +5,7 @@
 > *Ultra-lightweight (~306 KB) native Windows Floating Reflection Dock, Built-in Desktop Clock, Liquid-Glass Widgets, Genie Funnel Animation & Fast Launchpad — 7 themes featuring Google Material You, zero Electron, zero Rainmeter, 100% open-source & AI-DIY friendly.*
 
 ![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-664AD4?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.3.1-664AD4?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.3.2-664AD4?style=flat-square)
 ![Size](https://img.shields.io/badge/Single%20Binary-~306%20KB-34C759?style=flat-square)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(Built--in%20.NET%204.8)-5856D6?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-F5A623?style=flat-square)

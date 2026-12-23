@@ -162,10 +162,25 @@ namespace DewDock.UI
 
         public void ResetPositionsToTopRight()
         {
-            _cfg.WeatherLeft = -1;
-            _cfg.WeatherTop = -1;
-            _cfg.AnalogClockLeft = -1;
-            _cfg.AnalogClockTop = -1;
+            double sw = SystemParameters.PrimaryScreenWidth;
+            double rightX = Math.Round(sw - 160 - 18);
+            _cfg.WeatherLeft = rightX;
+            _cfg.WeatherTop = 46;
+            _cfg.AnalogClockLeft = rightX;
+            _cfg.AnalogClockTop = 46 + 160 + 14;
+            PositionWeatherWindow();
+            PositionClockWindow();
+            if (_onConfigChanged != null) _onConfigChanged();
+        }
+
+        public void AlignHorizontalTopRight()
+        {
+            double sw = SystemParameters.PrimaryScreenWidth;
+            double rightX = Math.Round(sw - 160 - 18);
+            _cfg.WeatherLeft = rightX;
+            _cfg.WeatherTop = 46;
+            _cfg.AnalogClockLeft = rightX - 160 - 14;
+            _cfg.AnalogClockTop = 46;
             PositionWeatherWindow();
             PositionClockWindow();
             if (_onConfigChanged != null) _onConfigChanged();
@@ -176,12 +191,12 @@ namespace DewDock.UI
             if (_weatherWin == null) return;
             double sw = SystemParameters.PrimaryScreenWidth;
             double sh = SystemParameters.PrimaryScreenHeight;
-            double defLeft = sw - 160 - _cfg.WidgetsRightMargin;
-            double defTop = _cfg.WidgetsTopMargin;
+            double defLeft = Math.Round(sw - 160 - 18);
+            double defTop = 46;
             double lx = (_cfg.WeatherLeft >= 0) ? _cfg.WeatherLeft : defLeft;
             double ly = (_cfg.WeatherTop >= 0) ? _cfg.WeatherTop : defTop;
-            _weatherWin.Left = Math.Max(6, Math.Min(sw - 164, lx));
-            _weatherWin.Top = Math.Max(6, Math.Min(sh - 164, ly));
+            _weatherWin.Left = Math.Max(18, Math.Min(sw - 178, lx));
+            _weatherWin.Top = Math.Max(46, Math.Min(sh - 178, ly));
         }
 
         private void PositionClockWindow()
@@ -189,25 +204,108 @@ namespace DewDock.UI
             if (_clockWin == null) return;
             double sw = SystemParameters.PrimaryScreenWidth;
             double sh = SystemParameters.PrimaryScreenHeight;
-            double defLeft = sw - 160 - _cfg.WidgetsRightMargin;
-            double defTop = _cfg.WidgetsTopMargin + (_cfg.ShowWeatherWidget ? 170 : 0);
+            double defLeft = Math.Round(sw - 160 - 18);
+            double defTop = 46 + (_cfg.ShowWeatherWidget ? 174 : 0);
             double lx = (_cfg.AnalogClockLeft >= 0) ? _cfg.AnalogClockLeft : defLeft;
             double ly = (_cfg.AnalogClockTop >= 0) ? _cfg.AnalogClockTop : defTop;
-            _clockWin.Left = Math.Max(6, Math.Min(sw - 164, lx));
-            _clockWin.Top = Math.Max(6, Math.Min(sh - 164, ly));
+            _clockWin.Left = Math.Max(18, Math.Min(sw - 178, lx));
+            _clockWin.Top = Math.Max(46, Math.Min(sh - 178, ly));
+        }
+
+        private void SnapAndClamp(Window movedWin, Window otherWin, out double finalLeft, out double finalTop)
+        {
+            const double cardSize = 160.0;
+            const double gap = 14.0;
+            const double edgeMargin = 18.0;
+            const double topSafe = 46.0;
+            const double snapDist = 22.0;
+
+            double sw = SystemParameters.PrimaryScreenWidth;
+            double sh = SystemParameters.PrimaryScreenHeight;
+
+            double x = movedWin.Left;
+            double y = movedWin.Top;
+
+            // 1) Clamp inside screen safe area (never overlaps top status bar or leaves screen)
+            x = Math.Max(edgeMargin, Math.Min(sw - cardSize - edgeMargin, x));
+            y = Math.Max(topSafe, Math.Min(sh - cardSize - edgeMargin, y));
+
+            // 2) Magnetic snap to screen edges & top safe line
+            if (Math.Abs(x - edgeMargin) <= snapDist) x = edgeMargin;
+            else if (Math.Abs(x - (sw - cardSize - edgeMargin)) <= snapDist) x = sw - cardSize - edgeMargin;
+            if (Math.Abs(y - topSafe) <= snapDist) y = topSafe;
+            else if (Math.Abs(y - (sh - cardSize - edgeMargin)) <= snapDist) y = sh - cardSize - edgeMargin;
+
+            // 3) Magnetic snap to the sibling widget (align edges + exact 14px gap + prevent overlap)
+            if (otherWin != null && otherWin.IsVisible)
+            {
+                double ox = otherWin.Left;
+                double oy = otherWin.Top;
+
+                // Edge alignment
+                if (Math.Abs(x - ox) <= snapDist) x = ox;
+                if (Math.Abs(y - oy) <= snapDist) y = oy;
+
+                // Adjacent 14px docking
+                double leftSlot = ox - cardSize - gap;
+                double rightSlot = ox + cardSize + gap;
+                double topSlot = oy - cardSize - gap;
+                double botSlot = oy + cardSize + gap;
+
+                if (Math.Abs(y - oy) <= cardSize * 0.65)
+                {
+                    if (Math.Abs(x - leftSlot) <= snapDist) { x = leftSlot; y = oy; }
+                    else if (Math.Abs(x - rightSlot) <= snapDist) { x = rightSlot; y = oy; }
+                }
+                if (Math.Abs(x - ox) <= cardSize * 0.65)
+                {
+                    if (Math.Abs(y - topSlot) <= snapDist) { y = topSlot; x = ox; }
+                    else if (Math.Abs(y - botSlot) <= snapDist) { y = botSlot; x = ox; }
+                }
+
+                // Prevent overlap: if still overlapping sibling, cleanly snap to nearest non-overlapping aligned slot
+                bool overlaps = Math.Abs(x - ox) < (cardSize + 4) && Math.Abs(y - oy) < (cardSize + 4);
+                if (overlaps)
+                {
+                    double dx = x - ox, dy = y - oy;
+                    if (Math.Abs(dx) >= Math.Abs(dy))
+                    {
+                        x = (dx < 0 && leftSlot >= edgeMargin) ? leftSlot : (rightSlot <= sw - cardSize - edgeMargin ? rightSlot : leftSlot);
+                        y = oy;
+                    }
+                    else
+                    {
+                        y = (dy < 0 && topSlot >= topSafe) ? topSlot : (botSlot <= sh - cardSize - edgeMargin ? botSlot : topSlot);
+                        x = ox;
+                    }
+                }
+
+                // Final safety clamp
+                x = Math.Max(edgeMargin, Math.Min(sw - cardSize - edgeMargin, x));
+                y = Math.Max(topSafe, Math.Min(sh - cardSize - edgeMargin, y));
+            }
+
+            finalLeft = Math.Round(x);
+            finalTop = Math.Round(y);
+            movedWin.Left = finalLeft;
+            movedWin.Top = finalTop;
         }
 
         private void OnWeatherMoved(double left, double top)
         {
-            _cfg.WeatherLeft = Math.Round(left, 1);
-            _cfg.WeatherTop = Math.Round(top, 1);
+            double x, y;
+            SnapAndClamp(_weatherWin, _clockWin, out x, out y);
+            _cfg.WeatherLeft = x;
+            _cfg.WeatherTop = y;
             if (_onConfigChanged != null) _onConfigChanged();
         }
 
         private void OnClockMoved(double left, double top)
         {
-            _cfg.AnalogClockLeft = Math.Round(left, 1);
-            _cfg.AnalogClockTop = Math.Round(top, 1);
+            double x, y;
+            SnapAndClamp(_clockWin, _weatherWin, out x, out y);
+            _cfg.AnalogClockLeft = x;
+            _cfg.AnalogClockTop = y;
             if (_onConfigChanged != null) _onConfigChanged();
         }
 
@@ -224,6 +322,14 @@ namespace DewDock.UI
 
             cm.Items.Add(new Separator());
 
+            var mVert = new MenuItem { Header = "右上竖排对齐" };
+            mVert.Click += (s, e) => ResetPositionsToTopRight();
+            cm.Items.Add(mVert);
+
+            var mHorz = new MenuItem { Header = "右上横排对齐" };
+            mHorz.Click += (s, e) => AlignHorizontalTopRight();
+            cm.Items.Add(mHorz);
+
             var mLock = new MenuItem { Header = _cfg.WidgetsLocked ? "解锁小组件拖动" : "锁定小组件位置" };
             mLock.Click += (s, e) =>
             {
@@ -232,10 +338,6 @@ namespace DewDock.UI
                 if (_onConfigChanged != null) _onConfigChanged();
             };
             cm.Items.Add(mLock);
-
-            var mReset = new MenuItem { Header = "重置小组件回右上角" };
-            mReset.Click += (s, e) => ResetPositionsToTopRight();
-            cm.Items.Add(mReset);
 
             cm.PlacementTarget = anchor;
             cm.IsOpen = true;
