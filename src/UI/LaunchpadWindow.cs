@@ -1551,6 +1551,15 @@ namespace DewDock.UI
                 }));
                 sp.Children.Add(AppleTheme.MakeActionRow("📂", "打开文件位置", "", () =>
                 { closePop(); SafeClose(); try { Process.Start("explorer.exe", "/select,\"" + item.FullPath + "\""); } catch { } }));
+                sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
+                sp.Children.Add(AppleTheme.MakeActionRow("🗑", catId == "FOLDER" ? "移入回收站" : "删除图标", "", () =>
+                {
+                    closePop();
+                    _suppressAutoClose = true;
+                    bool ok = _dock.PromptDeleteItem(item, this);
+                    _suppressAutoClose = false;
+                    if (ok) RebuildSections();
+                }, danger: true));
             }
 
             card.Child = sp; pop.Content = card;

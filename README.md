@@ -5,7 +5,7 @@
 > *Ultra-lightweight (~255 KB) native Windows Floating Reflection Dock, Built-in Desktop Clock & Fast Launchpad — 7 themes featuring Google Material You, zero Electron, zero Rainmeter, zero telemetry, 100% local & AI-DIY friendly.*
 
 ![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-664AD4?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.2.3-664AD4?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.2.4-664AD4?style=flat-square)
 ![Size](https://img.shields.io/badge/Single%20Binary-~255%20KB-34C759?style=flat-square)
 ![Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(Built--in%20.NET%204.8)-5856D6?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-F5A623?style=flat-square)
@@ -64,7 +64,7 @@
   - 左侧第 2 固定位支持通过 `LeftPinnedApp2` 自定义为任意常用软件（默认留空为任务管理器，右键可一键恢复）。
 - **秒开应用启动台 + 自定义分组（`Alt + Shift + L`）**：
   - 内存图标缓存 + COM 实例复用 + 热隐藏常驻 + 零瓦片模糊着色器，点开即出、滚动丝滑；
-  - 按「新装待分类 / 常用软件 / 自定义分组 / 仅启动台 / 桌面文件夹」分区，支持模糊搜索、无损重命名、拖拽调序、**`Shift` 叠放建组**；
+  - 按「新装待分类 / 常用软件 / 自定义分组 / 仅启动台 / 桌面文件夹」分区，支持模糊搜索、无损重命名、拖拽调序、**`Shift` 叠放建组**、右键安全 **删除图标（移入回收站，不卸载软件）**；
   - 支持 **「仅在启动台显示，不占 Dock 栏」**：放入 `launchpad_apps/` 或右键一键切换，且照样可归入自定义分组。
 - **智能切回已运行窗口 & 新装实时刷新**：
   - 默认点击已打开或最小化的软件直接切回原窗口不重复多开；`Shift + 左键` 强制新开实例，`Ctrl + Shift + 左键` 以管理员身份运行；

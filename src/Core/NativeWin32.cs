@@ -607,6 +607,64 @@ namespace DewDock.Core
             return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SHFILEOPSTRUCTW
+        {
+            public IntPtr hwnd;
+            public uint wFunc;
+            public string pFrom;
+            public string pTo;
+            public ushort fFlags;
+            [MarshalAs(UnmanagedType.Bool)]
+            public bool fAnyOperationsAborted;
+            public IntPtr hNameMappings;
+            public string lpszProgressTitle;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHFileOperationW(ref SHFILEOPSTRUCTW lpFileOp);
+
+        private const uint FO_DELETE = 0x0003;
+        private const ushort FOF_SILENT = 0x0004;
+        private const ushort FOF_NOCONFIRMATION = 0x0010;
+        private const ushort FOF_ALLOWUNDO = 0x0040;
+
+        /// <summary>
+        /// Safely moves a shortcut file or folder to the Windows Recycle Bin (fully recoverable).
+        /// Does not use FOF_NOERRORUI so protected Public Desktop paths can raise UAC if needed.
+        /// </summary>
+        public static bool MovePathToRecycleBin(string path, IntPtr ownerHwnd, out string errorMsg)
+        {
+            errorMsg = "";
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path)) { errorMsg = "路径为空"; return false; }
+                bool exists = File.Exists(path) || Directory.Exists(path);
+                if (!exists) { errorMsg = "文件或文件夹不存在"; return false; }
+                var op = new SHFILEOPSTRUCTW
+                {
+                    hwnd = ownerHwnd,
+                    wFunc = FO_DELETE,
+                    pFrom = path + "\0\0",
+                    pTo = null,
+                    fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT),
+                    fAnyOperationsAborted = false,
+                    hNameMappings = IntPtr.Zero,
+                    lpszProgressTitle = null
+                };
+                int res = SHFileOperationW(ref op);
+                if (op.fAnyOperationsAborted) { errorMsg = "操作已取消"; return false; }
+                if (res != 0) { errorMsg = "错误码: " + res; return false; }
+                if (File.Exists(path) || Directory.Exists(path)) { errorMsg = "文件仍存在（可能被占用或无权限）"; return false; }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                errorMsg = ex.Message;
+                return false;
+            }
+        }
+
         public static bool IsAutoStartEnabled()
         {
             string startup = Environment.GetFolderPath(Environment.SpecialFolder.Startup);

@@ -809,6 +809,55 @@ namespace DewDock.UI
             catch { }
         }
 
+        public bool PromptDeleteItem(DockItemData item, Window owner = null)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.FullPath)) return false;
+            string fp = item.FullPath;
+            bool isDir = Directory.Exists(fp);
+            bool isFile = File.Exists(fp);
+            if (!isDir && !isFile)
+            {
+                MessageBox.Show(owner, "找不到对应文件：\n" + fp, "删除图标", MessageBoxButton.OK, MessageBoxImage.Information);
+                return false;
+            }
+
+            string msg = isDir
+                ? ("确定将文件夹「" + item.Label + "」移入回收站？\n内含文件会一并进入回收站，随时可恢复。\n\n" + fp)
+                : ("确定删除「" + item.Label + "」图标？\n快捷方式会移入回收站（不卸载软件），随时可恢复。\n\n" + fp);
+
+            var choice = owner != null
+                ? MessageBox.Show(owner, msg, isDir ? "移入回收站" : "删除图标", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+                : MessageBox.Show(msg, isDir ? "移入回收站" : "删除图标", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (choice != MessageBoxResult.Yes) return false;
+
+            IntPtr hwnd = owner != null ? new WindowInteropHelper(owner).Handle : IntPtr.Zero;
+            string err;
+            if (!NativeWin32.MovePathToRecycleBin(fp, hwnd, out err))
+            {
+                if (err != "操作已取消")
+                    MessageBox.Show(owner, "未能移入回收站：" + err, "删除图标", MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
+
+            ShellIconHelper.InvalidateIconCache(fp);
+            _hiddenApps.Remove(item.Name);
+            _newApps.Remove(item.Name);
+            _customOrder.RemoveAll(x => string.Equals(x, item.Name, StringComparison.OrdinalIgnoreCase));
+            _archiveOrder.RemoveAll(x => string.Equals(x, item.Name, StringComparison.OrdinalIgnoreCase));
+            _folderOrder.RemoveAll(x => string.Equals(x, item.Name, StringComparison.OrdinalIgnoreCase));
+            _aliases.Remove(item.Name);
+            RemoveAppFromAllGroups(item.Name);
+            _archiveDirty = true;
+            _foldersDirty = true;
+            ListFileStore.WriteLines(_archiveOrderPath, "DewDock Archive Apps Order", _archiveOrder);
+            ListFileStore.WriteLines(_folderOrderPath, "DewDock Desktop Folders Order", _folderOrder);
+            AliasFileStore.Save(_aliasesPath, _aliases);
+            SaveLists();
+            PopulateItems(true);
+            InvalidateLaunchpad();
+            return true;
+        }
+
         public void DemoteCommonItemToArchive(DockItemData item, string insertBeforeApp = null, bool removeFromGroups = false)
         {
             if (item == null || string.IsNullOrWhiteSpace(item.Name)) return;
@@ -1669,7 +1718,11 @@ namespace DewDock.UI
             sp.Children.Add(AppleTheme.MakeActionRow("✎", "重命名", "", () => { closePop(); PromptRenameItem(item); }));
             sp.Children.Add(AppleTheme.MakeActionRow("👁", "仅在启动台显示", "", () => { closePop(); DemoteCommonItemToArchive(item, removeFromGroups: false); }));
             if (!string.IsNullOrEmpty(item.FullPath))
+            {
                 sp.Children.Add(AppleTheme.MakeActionRow("📂", "打开文件位置", "", () => { closePop(); try { Process.Start("explorer.exe", "/select,\"" + item.FullPath + "\""); } catch { } }));
+                sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
+                sp.Children.Add(AppleTheme.MakeActionRow("🗑", "删除图标", "", () => { closePop(); PromptDeleteItem(item); }, danger: true));
+            }
 
             card.Child = sp; pop.Content = card;
             pop.Deactivated += (s, e) => closePop();
