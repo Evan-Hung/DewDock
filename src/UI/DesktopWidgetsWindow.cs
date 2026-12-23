@@ -729,14 +729,36 @@ namespace DewDock.UI
                         }
                         catch { }
                     }
+                    else if (Math.Abs(_cfg.WeatherLat) > 0.01 && Math.Abs(_cfg.WeatherLon) > 0.01)
+                    {
+                        // Exact pinned coordinates from interactive map / verified search!
+                        lat = _cfg.WeatherLat;
+                        lon = _cfg.WeatherLon;
+                        resolvedCity = cityPref;
+                    }
                     else
                     {
                         resolvedCity = cityPref;
-                        string q1 = cityPref;
-                        bool found = TryGeocodeCity(q1, out lat, out lon, out resolvedCity);
-                        if (!found && (q1.EndsWith("市") || q1.EndsWith("区") || q1.EndsWith("县")) && q1.Length >= 2)
+                        bool found = TryGeocodeNominatim(cityPref, out lat, out lon, out resolvedCity);
+                        if (!found) found = TryGeocodeCity(cityPref, out lat, out lon, out resolvedCity);
+                        if (!found && (cityPref.EndsWith("市") || cityPref.EndsWith("区") || cityPref.EndsWith("县")) && cityPref.Length >= 2)
                         {
-                            TryGeocodeCity(q1.Substring(0, q1.Length - 1), out lat, out lon, out resolvedCity);
+                            found = TryGeocodeCity(cityPref.Substring(0, cityPref.Length - 1), out lat, out lon, out resolvedCity);
+                        }
+                        if (!found)
+                        {
+                            // Never silently show Beijing weather under another city's name!
+                            if (_weatherWin != null)
+                            {
+                                _weatherWin.Dispatcher.BeginInvoke(new Action(() =>
+                                {
+                                    _displayCity = cityPref;
+                                    _weatherLoaded = false;
+                                    ApplyWeatherVisual();
+                                    if (_condTb != null) _condTb.Text = "点城市名地图选点";
+                                }), DispatcherPriority.Background);
+                            }
+                            return;
                         }
                     }
 
@@ -776,6 +798,31 @@ namespace DewDock.UI
                 }
                 catch { }
             });
+        }
+
+        private static bool TryGeocodeNominatim(string query, out double lat, out double lon, out string resolvedName)
+        {
+            lat = 0; lon = 0; resolvedName = query;
+            try
+            {
+                string url = "https://nominatim.openstreetmap.org/search?format=json&accept-language=zh-CN&limit=1&q=" + Uri.EscapeDataString(query);
+                string json = HttpGet(url, 7000);
+                var m = Regex.Match(json, "\"lat\"\\s*:\\s*\"(-?[0-9.]+)\"[^{}]*\"lon\"\\s*:\\s*\"(-?[0-9.]+)\"");
+                if (m.Success &&
+                    double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out lat) &&
+                    double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out lon))
+                {
+                    string disp = ExtractJsonStr(json, "display_name");
+                    if (!string.IsNullOrEmpty(disp))
+                    {
+                        var parts = disp.Split(new[] { ',', '，' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length > 0) resolvedName = parts[0].Trim();
+                    }
+                    return true;
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static bool TryGeocodeCity(string query, out double lat, out double lon, out string resolvedName)

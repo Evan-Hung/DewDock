@@ -8,7 +8,7 @@ namespace DewDock.Core
 {
     public class AppConfig
     {
-        public const string AppVersion = "1.3.2";
+        public const string AppVersion = "1.3.3";
 
         // Dock settings
         public double IconSize = 52.0;
@@ -49,6 +49,8 @@ namespace DewDock.Core
         public bool ShowAnalogClockWidget = true;
         public bool ShowMiniStatusBar = true;
         public string WeatherCity = "Auto";
+        public double WeatherLat = 0.0;
+        public double WeatherLon = 0.0;
         public bool WidgetsLocked = false;
         public double WidgetsRightMargin = 22.0;
         public double WidgetsTopMargin = 46.0;
@@ -106,6 +108,8 @@ namespace DewDock.Core
                         case "ShowAnalogClockWidget": bool.TryParse(v, out cfg.ShowAnalogClockWidget); break;
                         case "ShowMiniStatusBar": bool.TryParse(v, out cfg.ShowMiniStatusBar); break;
                         case "WeatherCity": if (!string.IsNullOrWhiteSpace(v)) cfg.WeatherCity = v.Trim(); break;
+                        case "WeatherLat": double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out cfg.WeatherLat); break;
+                        case "WeatherLon": double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out cfg.WeatherLon); break;
                         case "WidgetsLocked": bool.TryParse(v, out cfg.WidgetsLocked); break;
                         case "WidgetsRightMargin": double.TryParse(v, out cfg.WidgetsRightMargin); break;
                         case "WidgetsTopMargin": double.TryParse(v, out cfg.WidgetsTopMargin); break;
@@ -161,6 +165,8 @@ namespace DewDock.Core
                 sb.AppendLine("ShowAnalogClockWidget=" + ShowAnalogClockWidget);
                 sb.AppendLine("ShowMiniStatusBar=" + ShowMiniStatusBar);
                 sb.AppendLine("WeatherCity=" + (string.IsNullOrWhiteSpace(WeatherCity) ? "Auto" : WeatherCity));
+                sb.AppendLine("WeatherLat=" + WeatherLat.ToString("F4", System.Globalization.CultureInfo.InvariantCulture));
+                sb.AppendLine("WeatherLon=" + WeatherLon.ToString("F4", System.Globalization.CultureInfo.InvariantCulture));
                 sb.AppendLine("WidgetsLocked=" + WidgetsLocked);
                 sb.AppendLine("WidgetsRightMargin=" + WidgetsRightMargin.ToString("F1"));
                 sb.AppendLine("WidgetsTopMargin=" + WidgetsTopMargin.ToString("F1"));

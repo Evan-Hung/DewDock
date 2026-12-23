@@ -560,77 +560,16 @@ namespace DewDock.UI
 
         public void PromptWeatherCity()
         {
-            var dlg = new Window
+            var dlg = new WeatherLocationWindow(Config.WeatherCity, Config.WeatherLat, Config.WeatherLon);
+            dlg.ShowDialog();
+            if (dlg.Confirmed)
             {
-                Title = "选择天气城市", Width = 380, SizeToContent = SizeToContent.Height,
-                WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
-                WindowStartupLocation = WindowStartupLocation.CenterScreen, Topmost = true, ShowInTaskbar = false,
-                FontFamily = AppleTheme.FontCN
-            };
-            var card = new Border
-            {
-                CornerRadius = new CornerRadius(18), Background = AppleTheme.PanelBg,
-                BorderBrush = AppleTheme.BorderRim, BorderThickness = new Thickness(1),
-                Margin = new Thickness(12), Padding = new Thickness(16),
-                Effect = new DropShadowEffect { BlurRadius = 20, ShadowDepth = 5, Opacity = 0.38, Color = Colors.Black }
-            };
-            var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = "选择天气城市", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = AppleTheme.TextPrimary, Margin = new Thickness(0, 0, 0, 8) });
-
-            var tb = new TextBox
-            {
-                Text = Config.WeatherCity ?? "Auto", FontSize = 13, Padding = new Thickness(9, 6, 9, 6),
-                Background = AppleTheme.CardBg, Foreground = AppleTheme.TextPrimary,
-                BorderBrush = AppleTheme.AccentBorder, BorderThickness = new Thickness(1)
-            };
-            sp.Children.Add(tb);
-            sp.Children.Add(new TextBlock { Text = "支持输入任意城市/区县名称，或点下方快速切换", FontSize = 11, Foreground = AppleTheme.TextSecondary, Margin = new Thickness(0, 5, 0, 8) });
-
-            Action<string> applyCity = (val) =>
-            {
-                string clean = (val ?? "").Trim();
-                Config.WeatherCity = string.IsNullOrEmpty(clean) ? "Auto" : clean;
+                Config.WeatherCity = string.IsNullOrWhiteSpace(dlg.SelectedCity) ? "Auto" : dlg.SelectedCity.Trim();
+                Config.WeatherLat = dlg.SelectedLat;
+                Config.WeatherLon = dlg.SelectedLon;
                 SaveConfigPublic();
                 if (_widgetsWindow != null) _widgetsWindow.RefreshWeatherAsync();
-                dlg.Close();
-            };
-
-            var wrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
-            var quickCities = new[] {
-                Tuple.Create("自动定位", "Auto"), Tuple.Create("北京", "北京"), Tuple.Create("上海", "上海"),
-                Tuple.Create("广州", "广州"), Tuple.Create("深圳", "深圳"), Tuple.Create("杭州", "杭州"),
-                Tuple.Create("成都", "成都"), Tuple.Create("武汉", "武汉"), Tuple.Create("南京", "南京"),
-                Tuple.Create("西安", "西安"), Tuple.Create("重庆", "重庆"), Tuple.Create("香港", "香港")
-            };
-            foreach (var qc in quickCities)
-            {
-                string cVal = qc.Item2;
-                bool active = string.Equals(Config.WeatherCity ?? "Auto", cVal, StringComparison.OrdinalIgnoreCase);
-                var chip = new Border
-                {
-                    CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 4, 10, 4),
-                    Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand,
-                    Background = active ? AppleTheme.Accent : AppleTheme.CardBg,
-                    BorderBrush = active ? AppleTheme.Accent : AppleTheme.BorderRim,
-                    BorderThickness = new Thickness(1),
-                    Child = new TextBlock { Text = qc.Item1, FontSize = 11.5, Foreground = active ? Brushes.White : AppleTheme.TextPrimary }
-                };
-                chip.MouseLeftButtonUp += (s, e) => applyCity(cVal);
-                wrap.Children.Add(chip);
             }
-            sp.Children.Add(wrap);
-
-            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
-            var bCancel = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(12, 6, 12, 6), Background = AppleTheme.CardBg, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 8, 0), Child = new TextBlock { Text = "取消", FontSize = 12, Foreground = AppleTheme.TextPrimary } };
-            var bOk = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(14, 6, 14, 6), Background = AppleTheme.Accent, Cursor = Cursors.Hand, Child = new TextBlock { Text = "确定", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White } };
-            bCancel.MouseLeftButtonUp += (s, e) => dlg.Close();
-            bOk.MouseLeftButtonUp += (s, e) => applyCity(tb.Text);
-            tb.KeyDown += (s, e) => { if (e.Key == Key.Enter) applyCity(tb.Text); else if (e.Key == Key.Escape) dlg.Close(); };
-            row.Children.Add(bCancel); row.Children.Add(bOk);
-            sp.Children.Add(row);
-            card.Child = sp; dlg.Content = card;
-            dlg.Loaded += (s, e) => { tb.Focus(); tb.SelectAll(); };
-            dlg.ShowDialog();
         }
 
         public void ManualCheckUpdates() { CheckUpdatesInternal(manual: true); }
