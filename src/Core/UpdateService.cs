@@ -30,6 +30,7 @@ namespace DewDock.Core
     public static class UpdateService
     {
         private const string LatestReleaseApi = "https://api.github.com/repos/Evan-Hung/DewDock/releases/latest";
+        private const string LatestReleaseWeb = "https://github.com/Evan-Hung/DewDock/releases/latest";
 
         public static void CheckForUpdatesAsync(string currentVersion, Action<UpdateInfo, string> onCompleted)
         {
@@ -38,29 +39,51 @@ namespace DewDock.Core
                 try
                 {
                     ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
-                    var req = (HttpWebRequest)WebRequest.Create(LatestReleaseApi);
-                    req.UserAgent = "DewDock/" + currentVersion;
-                    req.Accept = "application/vnd.github+json";
-                    req.Timeout = 7000;
-                    req.ReadWriteTimeout = 7000;
-                    using (var resp = (HttpWebResponse)req.GetResponse())
-                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    UpdateInfo info = null;
+                    string lastErr = "";
+
+                    // 1) Try GitHub REST API (gives full release notes when IP is not rate-limited)
+                    try
                     {
-                        string json = sr.ReadToEnd();
-                        var info = ParseReleaseJson(json);
-                        if (info == null || string.IsNullOrEmpty(info.Version))
+                        var req = (HttpWebRequest)WebRequest.Create(LatestReleaseApi);
+                        req.UserAgent = "DewDock/" + currentVersion;
+                        req.Accept = "application/vnd.github+json";
+                        req.Timeout = 6000;
+                        req.ReadWriteTimeout = 6000;
+                        using (var resp = (HttpWebResponse)req.GetResponse())
+                        using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                         {
-                            if (onCompleted != null) onCompleted(null, "未解析到有效版本信息");
-                            return;
+                            info = ParseReleaseJson(sr.ReadToEnd());
                         }
-                        if (CompareVersions(info.Version, currentVersion) > 0)
+                    }
+                    catch (Exception ex) { lastErr = ex.Message; }
+
+                    // 2) Fallback: Web 302 redirect on /releases/latest (immune to 60/hr shared-proxy 403 rate limit!)
+                    if (info == null || string.IsNullOrEmpty(info.Version))
+                    {
+                        try
                         {
-                            if (onCompleted != null) onCompleted(info, "");
+                            info = CheckViaWebRedirect(currentVersion);
                         }
-                        else
+                        catch (Exception ex2)
                         {
-                            if (onCompleted != null) onCompleted(null, "当前已是最新版本 v" + currentVersion);
+                            if (string.IsNullOrEmpty(lastErr)) lastErr = ex2.Message;
                         }
+                    }
+
+                    if (info == null || string.IsNullOrEmpty(info.Version))
+                    {
+                        if (onCompleted != null) onCompleted(null, "检查更新失败：" + (string.IsNullOrEmpty(lastErr) ? "未获取到版本信息" : lastErr));
+                        return;
+                    }
+
+                    if (CompareVersions(info.Version, currentVersion) > 0)
+                    {
+                        if (onCompleted != null) onCompleted(info, "");
+                    }
+                    else
+                    {
+                        if (onCompleted != null) onCompleted(null, "当前已是最新版本 v" + currentVersion);
                     }
                 }
                 catch (Exception ex)
@@ -68,6 +91,35 @@ namespace DewDock.Core
                     if (onCompleted != null) onCompleted(null, "检查更新失败：" + ex.Message);
                 }
             });
+        }
+
+        private static UpdateInfo CheckViaWebRedirect(string currentVersion)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(LatestReleaseWeb);
+            req.UserAgent = "DewDock/" + currentVersion;
+            req.AllowAutoRedirect = false;
+            req.Timeout = 7000;
+            req.ReadWriteTimeout = 7000;
+            string location = "";
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            {
+                location = resp.Headers["Location"] ?? "";
+                if (string.IsNullOrEmpty(location) && resp.ResponseUri != null)
+                    location = resp.ResponseUri.ToString();
+            }
+            var m = Regex.Match(location, "/releases/tag/([^/?#\\s]+)", RegexOptions.IgnoreCase);
+            if (!m.Success) return null;
+            string tag = m.Groups[1].Value.Trim();
+            string ver = tag.TrimStart('v', 'V');
+            return new UpdateInfo
+            {
+                TagName = tag,
+                Version = ver,
+                Title = "DewDock " + tag,
+                Notes = "检测到新版本 " + tag + "。\n点击下方「一键更新并重启」将自动下载最新版 DewDock.exe 并原地替换重启。",
+                HtmlUrl = "https://github.com/Evan-Hung/DewDock/releases/tag/" + tag,
+                ExeDownloadUrl = "https://github.com/Evan-Hung/DewDock/releases/download/" + tag + "/DewDock.exe"
+            };
         }
 
         public static int CompareVersions(string a, string b)
