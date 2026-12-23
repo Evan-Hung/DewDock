@@ -8,7 +8,7 @@ namespace DewDock.Core
 {
     public class AppConfig
     {
-        public const string AppVersion = "1.3.0";
+        public const string AppVersion = "1.3.1";
 
         // Dock settings
         public double IconSize = 52.0;
@@ -49,9 +49,13 @@ namespace DewDock.Core
         public bool ShowAnalogClockWidget = true;
         public bool ShowMiniStatusBar = true;
         public string WeatherCity = "Auto";
-        public bool WidgetsLocked = true;
+        public bool WidgetsLocked = false;
         public double WidgetsRightMargin = 22.0;
         public double WidgetsTopMargin = 46.0;
+        public double WeatherLeft = -1.0;
+        public double WeatherTop = -1.0;
+        public double AnalogClockLeft = -1.0;
+        public double AnalogClockTop = -1.0;
         public bool EnableGenieAnimation = true;
         public bool ShowRunningDots = true;
         public bool AutoCheckUpdates = true;
@@ -105,6 +109,10 @@ namespace DewDock.Core
                         case "WidgetsLocked": bool.TryParse(v, out cfg.WidgetsLocked); break;
                         case "WidgetsRightMargin": double.TryParse(v, out cfg.WidgetsRightMargin); break;
                         case "WidgetsTopMargin": double.TryParse(v, out cfg.WidgetsTopMargin); break;
+                        case "WeatherLeft": double.TryParse(v, out cfg.WeatherLeft); break;
+                        case "WeatherTop": double.TryParse(v, out cfg.WeatherTop); break;
+                        case "AnalogClockLeft": double.TryParse(v, out cfg.AnalogClockLeft); break;
+                        case "AnalogClockTop": double.TryParse(v, out cfg.AnalogClockTop); break;
                         case "EnableGenieAnimation": bool.TryParse(v, out cfg.EnableGenieAnimation); break;
                         case "ShowRunningDots": bool.TryParse(v, out cfg.ShowRunningDots); break;
                         case "AutoCheckUpdates": bool.TryParse(v, out cfg.AutoCheckUpdates); break;
@@ -156,6 +164,10 @@ namespace DewDock.Core
                 sb.AppendLine("WidgetsLocked=" + WidgetsLocked);
                 sb.AppendLine("WidgetsRightMargin=" + WidgetsRightMargin.ToString("F1"));
                 sb.AppendLine("WidgetsTopMargin=" + WidgetsTopMargin.ToString("F1"));
+                sb.AppendLine("WeatherLeft=" + WeatherLeft.ToString("F1"));
+                sb.AppendLine("WeatherTop=" + WeatherTop.ToString("F1"));
+                sb.AppendLine("AnalogClockLeft=" + AnalogClockLeft.ToString("F1"));
+                sb.AppendLine("AnalogClockTop=" + AnalogClockTop.ToString("F1"));
                 sb.AppendLine("EnableGenieAnimation=" + EnableGenieAnimation);
                 sb.AppendLine("ShowRunningDots=" + ShowRunningDots);
                 sb.AppendLine("AutoCheckUpdates=" + AutoCheckUpdates);

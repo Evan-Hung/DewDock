@@ -58,7 +58,7 @@ namespace DewDock.UI
             if (previewOnly) return;
 
             Loaded += (s, e) => PositionTopRight();
-            _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+            _pollTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(15) };
             _pollTimer.Tick += (s, e) => UpdateLiveStatus();
             _pollTimer.Start();
             UpdateLiveStatus();
@@ -80,9 +80,8 @@ namespace DewDock.UI
                 Background = pillBg,
                 BorderBrush = pillRim,
                 BorderThickness = new Thickness(1),
-                Margin = new Thickness(6),
-                Padding = new Thickness(8, 3, 8, 3),
-                Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Opacity = 0.28, Color = Colors.Black }
+                Margin = new Thickness(4),
+                Padding = new Thickness(8, 3, 8, 3)
             };
 
             var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };

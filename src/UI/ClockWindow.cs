@@ -51,13 +51,13 @@ namespace DewDock.UI
                 NativeWin32.PinWindowToDesktopBottom(new WindowInteropHelper(this).Handle);
             };
 
-            _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
             _timer.Tick += (s, e) =>
             {
                 UpdateClockText();
-                if (IsVisible)
+                if (IsVisible && WindowState == WindowState.Minimized)
                 {
-                    if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                    WindowState = WindowState.Normal;
                     NativeWin32.PinWindowToDesktopBottom(new WindowInteropHelper(this).Handle);
                 }
             };

@@ -12,13 +12,13 @@ using DewDock.Core;
 namespace DewDock.UI
 {
     /// <summary>
-    /// Native WPF 24-slice Bezier Genie Funnel Animator (0% idle CPU, mid-flight reversible!).
-    /// Captures the target window via PrintWindow and smoothly warps it into/out of its Dock icon.
+    /// High-FPS Native WPF 16-slice Bezier Genie Funnel Animator (tight bounding-box overlay + downscaled capture, mid-flight reversible).
     /// </summary>
     public static class GenieAnimator
     {
-        private const int Slices = 24;
-        private const double DurationSec = 0.28;
+        private const int Slices = 16;
+        private const double DurationSec = 0.21;
+        private const int MaxCaptureDim = 560;
         private const uint PW_RENDERFULLCONTENT = 0x00000002;
 
         [DllImport("user32.dll")]
@@ -39,6 +39,7 @@ namespace DewDock.UI
             public Window Overlay;
             public Canvas Stage;
             public List<Image> StripImages = new List<Image>();
+            public Rect BoundsDip;       // Tight bounding box of overlay window
             public Rect WinDipRect;
             public Point IconDipCenter;
             public double IconSize;
@@ -57,9 +58,6 @@ namespace DewDock.UI
 
         public static bool IsAnimating(IntPtr hwnd) { return _active.ContainsKey(hwnd); }
 
-        /// <summary>
-        /// If this window is currently mid-Genie animation, reverses it instantaneously!
-        /// </summary>
         public static bool TryReverseActive(IntPtr hwnd, Action onFinishedMinimize, Action onFinishedRestore)
         {
             ActiveGenie g;
@@ -84,7 +82,6 @@ namespace DewDock.UI
             _lastSnapshots[hwnd] = bmp;
             _lastWinRects[hwnd] = winDip;
 
-            // Hide real window cleanly right before animation starts so there's zero double ghost!
             NativeWin32.ShowWindowAsync(hwnd, 6 /* SW_MINIMIZE */);
             StartGenie(hwnd, bmp, winDip, iconDipCenter, iconSize, startProgress: 0.0, direction: +1, onMin: onDone, onRest: () => NativeWin32.BringWindowToFront(hwnd));
             return true;
@@ -109,6 +106,14 @@ namespace DewDock.UI
         private static void StartGenie(IntPtr hwnd, BitmapSource bmp, Rect winDip, Point iconDip, double iconSize,
             double startProgress, int direction, Action onMin, Action onRest)
         {
+            // Tight bounding box enclosing only the window and its target Dock icon (avoids 5120x1440 dual-monitor layered buffer!)
+            double pad = 20.0;
+            double bLeft = Math.Min(winDip.Left, iconDip.X - iconSize) - pad;
+            double bTop = Math.Min(winDip.Top, iconDip.Y - iconSize) - pad;
+            double bRight = Math.Max(winDip.Right, iconDip.X + iconSize) + pad;
+            double bBottom = Math.Max(winDip.Bottom, iconDip.Y + iconSize) + pad;
+            var bounds = new Rect(bLeft, bTop, Math.Max(64, bRight - bLeft), Math.Max(64, bBottom - bTop));
+
             var stage = new Canvas { Background = Brushes.Transparent, IsHitTestVisible = false };
             var ov = new Window
             {
@@ -119,10 +124,10 @@ namespace DewDock.UI
                 ShowActivated = false,
                 Topmost = true,
                 ResizeMode = ResizeMode.NoResize,
-                Left = SystemParameters.VirtualScreenLeft,
-                Top = SystemParameters.VirtualScreenTop,
-                Width = SystemParameters.VirtualScreenWidth,
-                Height = SystemParameters.VirtualScreenHeight,
+                Left = bounds.Left,
+                Top = bounds.Top,
+                Width = bounds.Width,
+                Height = bounds.Height,
                 Content = stage
             };
             ov.SourceInitialized += (s, e) =>
@@ -136,6 +141,7 @@ namespace DewDock.UI
                 TargetHwnd = hwnd,
                 Overlay = ov,
                 Stage = stage,
+                BoundsDip = bounds,
                 WinDipRect = winDip,
                 IconDipCenter = iconDip,
                 IconSize = iconSize,
@@ -177,7 +183,7 @@ namespace DewDock.UI
                 long now = g.Clock.ElapsedTicks;
                 double dt = (now - g.LastTicks) / (double)Stopwatch.Frequency;
                 g.LastTicks = now;
-                if (dt > 0.06) dt = 0.06;
+                if (dt > 0.05) dt = 0.05;
 
                 g.Progress += g.Direction * (dt / DurationSec);
                 if (g.Progress >= 1.0 && g.Direction > 0)
@@ -220,25 +226,26 @@ namespace DewDock.UI
         private static void UpdateSlices(ActiveGenie g)
         {
             double p = Math.Max(0.0, Math.Min(1.0, g.Progress));
-            // Smooth cubic ease-in-out
-            double ep = p < 0.5 ? 4 * p * p * p : 1 - Math.Pow(-2 * p + 2, 3) / 2.0;
+            // Snappy ease-out cubic
+            double inv = 1.0 - p;
+            double ep = 1.0 - inv * inv * inv;
 
-            double vLeft = SystemParameters.VirtualScreenLeft;
-            double vTop = SystemParameters.VirtualScreenTop;
-            double wx = g.WinDipRect.Left - vLeft;
-            double wy = g.WinDipRect.Top - vTop;
+            double bLeft = g.BoundsDip.Left;
+            double bTop = g.BoundsDip.Top;
+            double wx = g.WinDipRect.Left - bLeft;
+            double wy = g.WinDipRect.Top - bTop;
             double ww = g.WinDipRect.Width;
             double wh = g.WinDipRect.Height;
 
-            double tx = g.IconDipCenter.X - vLeft;
-            double ty = g.IconDipCenter.Y - vTop;
+            double tx = g.IconDipCenter.X - bLeft;
+            double ty = g.IconDipCenter.Y - bTop;
             double targetW = Math.Max(14.0, g.IconSize * 0.52);
 
-            // Genie magic: bottom slices pinch inward first (phase 0..0.65), then whole column slides down into Dock (phase 0.20..1.0)
-            double slide = Math.Max(0.0, Math.Min(1.0, (ep - 0.14) / 0.86));
+            double slide = Math.Max(0.0, Math.Min(1.0, (ep - 0.12) / 0.88));
             double curTop = wy + (ty - wy) * slide;
             double curBot = (wy + wh) + (ty - (wy + wh)) * Math.Min(1.0, ep * 1.18);
             double curH = Math.Max(4.0, curBot - curTop);
+            double fade = Math.Max(0.08, 1.0 - ep * ep * 0.82);
 
             for (int i = 0; i < Slices; i++)
             {
@@ -246,22 +253,21 @@ namespace DewDock.UI
                 double u1 = (i + 1) / (double)Slices;
                 double uMid = (u0 + u1) * 0.5;
 
-                // S-curve funnel pinch: bottom (uMid=1) pinches hardest, top (uMid=0) trails gracefully
-                double pinch = Math.Max(0.0, Math.Min(1.0, ep * 1.42 - (1.0 - uMid) * 0.45));
+                double pinch = Math.Max(0.0, Math.Min(1.0, ep * 1.40 - (1.0 - uMid) * 0.44));
                 double sPinch = pinch * pinch * (3.0 - 2.0 * pinch);
 
                 double leftEdge = wx + (tx - targetW * 0.5 - wx) * sPinch;
                 double rightEdge = (wx + ww) + (tx + targetW * 0.5 - (wx + ww)) * sPinch;
                 double sliceW = Math.Max(2.0, rightEdge - leftEdge);
                 double sliceTop = curTop + u0 * curH;
-                double sliceH = Math.Max(1.5, (u1 - u0) * curH + 0.8);
+                double sliceH = Math.Max(1.5, (u1 - u0) * curH + 0.9);
 
                 var img = g.StripImages[i];
                 Canvas.SetLeft(img, leftEdge);
                 Canvas.SetTop(img, sliceTop);
                 img.Width = sliceW;
                 img.Height = sliceH;
-                img.Opacity = Math.Max(0.08, 1.0 - Math.Pow(ep, 2.4) * 0.85);
+                img.Opacity = fade;
             }
         }
 
@@ -288,9 +294,9 @@ namespace DewDock.UI
                 catch { }
                 winDipRect = new Rect(rc.Left / dpiX, rc.Top / dpiY, pw / dpiX, ph / dpiY);
 
-                using (var bmp = new System.Drawing.Bitmap(pw, ph, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                using (var fullBmp = new System.Drawing.Bitmap(pw, ph, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
                 {
-                    using (var g = System.Drawing.Graphics.FromImage(bmp))
+                    using (var g = System.Drawing.Graphics.FromImage(fullBmp))
                     {
                         IntPtr hdc = g.GetHdc();
                         bool ok = PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT);
@@ -302,14 +308,40 @@ namespace DewDock.UI
                             catch { return null; }
                         }
                     }
-                    IntPtr hBmp = bmp.GetHbitmap();
+
+                    // Downscale to <= 560px max dim for ultra-fast GPU/layered blit (16x smaller upload!)
+                    int dw = pw, dh = ph;
+                    if (pw > MaxCaptureDim || ph > MaxCaptureDim)
+                    {
+                        double scale = Math.Min(MaxCaptureDim / (double)pw, MaxCaptureDim / (double)ph);
+                        dw = Math.Max(64, (int)Math.Round(pw * scale));
+                        dh = Math.Max(64, (int)Math.Round(ph * scale));
+                    }
+
+                    System.Drawing.Bitmap targetBmp = fullBmp;
+                    System.Drawing.Bitmap scaledBmp = null;
+                    if (dw != pw || dh != ph)
+                    {
+                        scaledBmp = new System.Drawing.Bitmap(dw, dh, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                        using (var sg = System.Drawing.Graphics.FromImage(scaledBmp))
+                        {
+                            sg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+                            sg.DrawImage(fullBmp, 0, 0, dw, dh);
+                        }
+                        targetBmp = scaledBmp;
+                    }
                     try
                     {
-                        var src = Imaging.CreateBitmapSourceFromHBitmap(hBmp, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                        src.Freeze();
-                        return src;
+                        IntPtr hBmp = targetBmp.GetHbitmap();
+                        try
+                        {
+                            var src = Imaging.CreateBitmapSourceFromHBitmap(hBmp, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                            src.Freeze();
+                            return src;
+                        }
+                        finally { DeleteObject(hBmp); }
                     }
-                    finally { DeleteObject(hBmp); }
+                    finally { if (scaledBmp != null) scaledBmp.Dispose(); }
                 }
             }
             catch { return null; }
