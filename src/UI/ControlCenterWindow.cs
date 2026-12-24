@@ -443,6 +443,8 @@ namespace DewDock.UI
             chipGrid.Children.Add(makeToggleChip("拖动 Dock", _dock.Config.AllowFreeDrag, v => _dock.SetAllowFreeDrag(v)));
             chipGrid.Children.Add(makeToggleChip("开机自启", _dock.IsAutoStartEnabled(), v => _dock.SetAutoStart(v)));
             chipGrid.Children.Add(makeToggleChip("自动查更新", _dock.Config.AutoCheckUpdates, v => _dock.SetAutoCheckUpdates(v)));
+            chipGrid.Children.Add(makeToggleChip("隐藏任务栏", _dock.Config.AutoHideTaskbar, v => _dock.SetAutoHideTaskbar(v)));
+            chipGrid.Children.Add(makeToggleChip("隐藏桌标", _dock.Config.HideDesktopIcons, v => _dock.SetHideDesktopIcons(v)));
             chipGrid.Children.Add(makeToggleChip("仅显首屏", _dock.Config.FrequentOnly, v => _dock.SetFrequentOnly(v)));
             chipGrid.Children.Add(makeToggleChip("玻璃底座", _dock.Config.ShowBackdropPill, v => _dock.SetBackdropPill(v)));
             cOpt.Child = chipGrid;
@@ -457,7 +459,6 @@ namespace DewDock.UI
             ac.Children.Add(AppleTheme.MakeActionRow("★", orderTitle, "›", () => { SafeClose(); _dock.OpenOrderManager(); }));
             ac.Children.Add(AppleTheme.MakeActionRow("☁", "天气城市 · " + cityLabel, "›", () => { SafeClose(); _dock.PromptWeatherCity(); }));
             ac.Children.Add(AppleTheme.MakeActionRow("⌖", "Dock 与时钟居中", "", () => { _dock.ResetHorizontalCenter(); _dock.ResetClockPosition(); }));
-            ac.Children.Add(AppleTheme.MakeActionRow("⊞", "桌面原图标", "", () => { SafeClose(); _dock.ToggleDesktopIcons(); }));
             ac.Children.Add(AppleTheme.MakeActionRow("👁", "隐藏 Dock", "Alt+Shift+H", () => { SafeClose(); _dock.ToggleDockVisibilityOnly(); }));
             ac.Children.Add(AppleTheme.MakeActionRow("↑", "检查更新 · v" + DewDock.Core.AppConfig.AppVersion, "", () => { SafeClose(); _dock.ManualCheckUpdates(); }, accent: true));
             cAct.Child = ac;

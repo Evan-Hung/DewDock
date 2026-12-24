@@ -505,6 +505,18 @@ namespace DewDock.UI
             InvalidateLaunchpad();
         }
         public void ToggleDesktopIcons() { NativeWin32.SetDesktopIconsHidden(!NativeWin32.AreDesktopIconsHidden()); }
+        public void SetAutoHideTaskbar(bool hide)
+        {
+            Config.AutoHideTaskbar = hide;
+            NativeWin32.SetTaskbarAutoHide(hide);
+            SaveConfigPublic();
+        }
+        public void SetHideDesktopIcons(bool hide)
+        {
+            Config.HideDesktopIcons = hide;
+            NativeWin32.SetDesktopIconsHidden(hide);
+            SaveConfigPublic();
+        }
         public bool IsAutoStartEnabled() { return NativeWin32.IsAutoStartEnabled(); }
         public void SetAutoStart(bool enable) { NativeWin32.SetAutoStart(enable, Process.GetCurrentProcess().MainModule.FileName); }
 
@@ -1811,25 +1823,31 @@ namespace DewDock.UI
             {
                 Source = item.Icon, Width = sz, Height = sz, Stretch = Stretch.Uniform,
                 RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = reflGroup, IsHitTestVisible = false,
-                Opacity = Config.ReflectionOpacity
+                Opacity = Config.ReflectionOpacity,
+                Effect = new BlurEffect { Radius = 1.8, KernelType = KernelType.Gaussian }
             };
             RenderOptions.SetBitmapScalingMode(reflImg, BitmapScalingMode.HighQuality);
             Canvas.SetLeft(reflImg, 0);
             Canvas.SetTop(reflImg, 0);
 
             // Use Canvas (not Grid!) so WPF does NOT impose a pre-transform LayoutClip at reflH,
-            // ensuring ScaleTransform(1, -1) mirrors the exact BOTTOM edge of the icon downward!
+            // ensuring ScaleTransform(1, -1) mirrors the exact BOTTOM edge of the icon downward,
+            // with an exponential feather-out mask reaching 0 alpha before the bottom edge (zero hard cut!).
             var reflClip = new Canvas
             {
                 Width = sz, Height = reflH, Margin = new Thickness(0, 1, 0, 0), ClipToBounds = true, IsHitTestVisible = false,
+                CacheMode = new BitmapCache(),
                 OpacityMask = new LinearGradientBrush
                 {
                     StartPoint = new Point(0.5, 0.0), EndPoint = new Point(0.5, 1.0),
                     GradientStops = new GradientStopCollection
                     {
-                        new GradientStop(Color.FromArgb(215, 255, 255, 255), 0.0),
-                        new GradientStop(Color.FromArgb(95, 255, 255, 255), 0.44),
-                        new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.0)
+                        new GradientStop(Color.FromArgb(165, 255, 255, 255), 0.00),
+                        new GradientStop(Color.FromArgb(92, 255, 255, 255), 0.22),
+                        new GradientStop(Color.FromArgb(36, 255, 255, 255), 0.48),
+                        new GradientStop(Color.FromArgb(8, 255, 255, 255), 0.72),
+                        new GradientStop(Color.FromArgb(0, 255, 255, 255), 0.86),
+                        new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.00)
                     }
                 }
             };
