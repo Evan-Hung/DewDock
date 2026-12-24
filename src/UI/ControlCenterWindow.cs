@@ -236,6 +236,17 @@ namespace DewDock.UI
             Grid.SetColumn(segSize, 0); Grid.SetColumn(segCnt, 2);
             scRow.Children.Add(segSize); scRow.Children.Add(segCnt);
             ds.Children.Add(scRow);
+
+            var reflRow = new Grid { Margin = new Thickness(0, 6, 0, 1) };
+            reflRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            reflRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            reflRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var reflLbl = new TextBlock { Text = "倒影", FontFamily = AppleTheme.FontCN, FontSize = 12, Foreground = muted, VerticalAlignment = VerticalAlignment.Center };
+            string curRefl = string.Equals(_dock.Config.ReflectionStyle, "Soft", StringComparison.OrdinalIgnoreCase) ? "Soft" : "Crisp";
+            var segRefl = AppleTheme.MakeSegmentedControl(new[] { Tuple.Create("清晰", "Crisp"), Tuple.Create("虚化", "Soft") }, curRefl, v => _dock.SetReflectionStyle(v));
+            Grid.SetColumn(reflLbl, 0); Grid.SetColumn(segRefl, 2);
+            reflRow.Children.Add(reflLbl); reflRow.Children.Add(segRefl);
+            ds.Children.Add(reflRow);
             cDock.Child = ds;
             stack.Children.Add(cDock);
 

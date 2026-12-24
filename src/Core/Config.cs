@@ -8,7 +8,7 @@ namespace DewDock.Core
 {
     public class AppConfig
     {
-        public const string AppVersion = "1.3.4";
+        public const string AppVersion = "1.3.5";
 
         // Dock settings
         public double IconSize = 52.0;
@@ -19,6 +19,7 @@ namespace DewDock.Core
         public bool FrequentOnly = false;
         public bool ShowBackdropPill = false;
         public double ReflectionOpacity = 0.76;
+        public string ReflectionStyle = "Crisp";    // "Crisp" (classic sharp mirror) or "Soft" (Gaussian feathered)
         public double ScrollBarSensitivity = 0.70; // 0.25 ~ 2.50 (lower = finer control)
         public string LeftPinnedApp2 = "";         // Optional shortcut path or app name replacing Task Manager on left slot 2
 
@@ -86,6 +87,7 @@ namespace DewDock.Core
                         case "FrequentOnly": bool.TryParse(v, out cfg.FrequentOnly); break;
                         case "ShowBackdropPill": bool.TryParse(v, out cfg.ShowBackdropPill); break;
                         case "ReflectionOpacity": double.TryParse(v, out cfg.ReflectionOpacity); break;
+                        case "ReflectionStyle": if (!string.IsNullOrWhiteSpace(v)) cfg.ReflectionStyle = v.Trim(); break;
                         case "ScrollBarSensitivity": double.TryParse(v, out cfg.ScrollBarSensitivity); break;
                         case "LeftPinnedApp2": cfg.LeftPinnedApp2 = v; break;
                         case "ShowClock": bool.TryParse(v, out cfg.ShowClock); break;
@@ -143,6 +145,7 @@ namespace DewDock.Core
                 sb.AppendLine("FrequentOnly=" + FrequentOnly);
                 sb.AppendLine("ShowBackdropPill=" + ShowBackdropPill);
                 sb.AppendLine("ReflectionOpacity=" + ReflectionOpacity);
+                sb.AppendLine("ReflectionStyle=" + (string.IsNullOrWhiteSpace(ReflectionStyle) ? "Crisp" : ReflectionStyle));
                 sb.AppendLine("ScrollBarSensitivity=" + ScrollBarSensitivity.ToString("F2"));
                 sb.AppendLine("LeftPinnedApp2=" + (LeftPinnedApp2 ?? ""));
                 sb.AppendLine("ShowClock=" + ShowClock);
