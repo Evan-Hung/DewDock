@@ -94,6 +94,8 @@ namespace DewDock.UI
         private bool _inOriginalMode = false;
         private bool _userHiddenDockOnly = false;
         private bool _reallyExiting = false;
+        private readonly bool _isPreviewOnly = false;
+        private int _iconHydrateGen = 0;
 
         private double _targetOffset = 0;
         private double _currentOffset = 0;
@@ -112,6 +114,7 @@ namespace DewDock.UI
 
         public DockWindow(string appRootDir, bool previewOnly = false)
         {
+            _isPreviewOnly = previewOnly;
             _appRootDir = appRootDir;
             _dataDir = Path.Combine(appRootDir, "data");
             _customAppsDir = Path.Combine(appRootDir, "custom_apps");
@@ -876,9 +879,17 @@ namespace DewDock.UI
             catch { }
         }
 
+        private static void EnsureItemIcon(DockItemData item)
+        {
+            if (item != null && item.Icon == null && !string.IsNullOrEmpty(item.FullPath))
+                item.Icon = ShellIconHelper.GetHighResIcon(item.FullPath, 256);
+        }
+
         public List<DockItemData> GetLaunchpadCommonApps()
         {
-            return _allDiscoveredApps.Where(a => !_hiddenApps.Contains(a.Name)).ToList();
+            var list = _allDiscoveredApps.Where(a => !_hiddenApps.Contains(a.Name)).ToList();
+            foreach (var a in list) EnsureItemIcon(a);
+            return list;
         }
 
         public List<DockItemData> GetLaunchpadArchiveApps()
@@ -1367,11 +1378,10 @@ namespace DewDock.UI
             _tooltipBorder = new Border
             {
                 Child = _tooltipText,
-                Background = new SolidColorBrush(Color.FromArgb(215, 22, 26, 34)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(85, 255, 255, 255)),
+                Background = new SolidColorBrush(Color.FromArgb(222, 22, 26, 34)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(95, 255, 255, 255)),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(11), Padding = new Thickness(12, 4, 12, 4),
-                Opacity = 0, IsHitTestVisible = false,
-                Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 2, Opacity = 0.45, Color = Colors.Black }
+                Opacity = 0, IsHitTestVisible = false
             };
             _tooltipCanvas = new Canvas { Height = 36, ClipToBounds = false, IsHitTestVisible = false };
             _tooltipCanvas.Children.Add(_tooltipBorder);
@@ -1638,7 +1648,7 @@ namespace DewDock.UI
             string explorerExe = Path.Combine(winDir, "explorer.exe");
             string taskmgrExe = Path.Combine(winDir, @"System32\Taskmgr.exe");
 
-            _allDiscoveredApps = DiscoverApps();
+            _allDiscoveredApps = DiscoverApps(eagerIcons: _isPreviewOnly);
             _customOrder = _allDiscoveredApps.Select(a => a.Name).ToList();
 
             var pin2 = ResolveLeftPinnedSlot2(taskmgrExe);
@@ -1654,7 +1664,47 @@ namespace DewDock.UI
             if (Config.FrequentOnly && apps.Count > Config.VisibleCount) apps = apps.Take(Config.VisibleCount).ToList();
             _visibleScrollApps = apps;
 
-            foreach (var it in apps) _scrollPanel.Children.Add(CreateDockIconVisual(it, true));
+            // Instant startup: load icons synchronously ONLY for the first screen (+2), hydrate the rest in background!
+            int eagerLimit = _isPreviewOnly ? apps.Count : Math.Min(apps.Count, Math.Max(14, Config.VisibleCount + 2));
+            var lazyTargets = new List<Tuple<DockItemData, Image, Image>>();
+            for (int i = 0; i < apps.Count; i++)
+            {
+                var it = apps[i];
+                if (i < eagerLimit) EnsureItemIcon(it);
+                Image mImg, rImg;
+                _scrollPanel.Children.Add(CreateDockIconVisual(it, true, out mImg, out rImg));
+                if (it.Icon == null) lazyTargets.Add(Tuple.Create(it, mImg, rImg));
+            }
+            if (!_isPreviewOnly && lazyTargets.Count > 0)
+            {
+                int myGen = System.Threading.Interlocked.Increment(ref _iconHydrateGen);
+                var hiddenSnapshot = _allDiscoveredApps.Where(a => a.Icon == null && _hiddenApps.Contains(a.Name)).ToList();
+                System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    foreach (var pair in lazyTargets)
+                    {
+                        if (_iconHydrateGen != myGen) return;
+                        try
+                        {
+                            var ico = ShellIconHelper.GetHighResIcon(pair.Item1.FullPath, 256);
+                            pair.Item1.Icon = ico;
+                            var target = pair;
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (_iconHydrateGen != myGen) return;
+                                if (target.Item2 != null) target.Item2.Source = ico;
+                                if (target.Item3 != null) target.Item3.Source = ico;
+                            }), DispatcherPriority.Background);
+                        }
+                        catch { }
+                    }
+                    foreach (var h in hiddenSnapshot)
+                    {
+                        if (_iconHydrateGen != myGen) return;
+                        try { h.Icon = ShellIconHelper.GetHighResIcon(h.FullPath, 256); } catch { }
+                    }
+                });
+            }
 
             foreach (var it in new[] {
                 new DockItemData { Name = "应用启动台", SpecialAction = "LAUNCHPAD", Icon = ShellIconHelper.CreateLaunchpadIcon(Config.Theme) },
@@ -1690,7 +1740,7 @@ namespace DewDock.UI
             UpdateScrollIndicators();
         }
 
-        private List<DockItemData> DiscoverApps(HashSet<string> detectNewAgainst = null, List<string> outNewNames = null)
+        private List<DockItemData> DiscoverApps(HashSet<string> detectNewAgainst = null, List<string> outNewNames = null, bool eagerIcons = false)
         {
             var dict = new Dictionary<string, DockItemData>(StringComparer.OrdinalIgnoreCase);
             var dirs = new List<string> { _customAppsDir, NativeWin32.GetLiveDesktopPath() };
@@ -1707,7 +1757,13 @@ namespace DewDock.UI
                     string baseName = Path.GetFileNameWithoutExtension(file);
                     if (dict.ContainsKey(baseName)) continue;
 
-                    dict[baseName] = new DockItemData { Name = baseName, DisplayName = GetAlias(baseName), FullPath = file, Icon = ShellIconHelper.GetHighResIcon(file, 256) };
+                    dict[baseName] = new DockItemData
+                    {
+                        Name = baseName,
+                        DisplayName = GetAlias(baseName),
+                        FullPath = file,
+                        Icon = eagerIcons ? ShellIconHelper.GetHighResIcon(file, 256) : null
+                    };
                     if (detectNewAgainst != null && outNewNames != null && !detectNewAgainst.Contains(baseName)) outNewNames.Add(baseName);
                 }
             }
@@ -1784,6 +1840,12 @@ namespace DewDock.UI
 
         private UIElement CreateDockIconVisual(DockItemData item, bool isScrollableApp)
         {
+            Image m, r;
+            return CreateDockIconVisual(item, isScrollableApp, out m, out r);
+        }
+
+        private UIElement CreateDockIconVisual(DockItemData item, bool isScrollableApp, out Image outMainImg, out Image outReflImg)
+        {
             double sz = Config.IconSize;
             double reflH = Math.Round(sz * 0.56);
             double topPad = IconTopPad;
@@ -1796,13 +1858,15 @@ namespace DewDock.UI
             var iconGroup = new TransformGroup(); iconGroup.Children.Add(iconScale); iconGroup.Children.Add(iconShift);
             slot.Tag = Tuple.Create(iconScale, iconShift, item.Label);
 
+            // Zero live per-icon DropShadowEffect shader + BitmapCache -> butter-smooth 60-144 FPS hover & scroll!
             var mainImg = new Image
             {
                 Source = item.Icon, Width = sz, Height = sz, Stretch = Stretch.Uniform,
                 RenderTransformOrigin = new Point(0.5, 0.85), RenderTransform = iconGroup,
-                Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 3, Opacity = 0.42, Color = Colors.Black }
+                CacheMode = new BitmapCache()
             };
-            RenderOptions.SetBitmapScalingMode(mainImg, BitmapScalingMode.HighQuality);
+            RenderOptions.SetBitmapScalingMode(mainImg, BitmapScalingMode.Linear);
+            outMainImg = mainImg;
             stack.Children.Add(mainImg);
 
             // Subtle macOS-style running indicator pill dot (shown when app has an open window)
@@ -1834,7 +1898,8 @@ namespace DewDock.UI
             };
             if (softRefl)
                 reflImg.Effect = new BlurEffect { Radius = 1.8, KernelType = KernelType.Gaussian };
-            RenderOptions.SetBitmapScalingMode(reflImg, BitmapScalingMode.HighQuality);
+            RenderOptions.SetBitmapScalingMode(reflImg, BitmapScalingMode.Linear);
+            outReflImg = reflImg;
             Canvas.SetLeft(reflImg, 0);
             Canvas.SetTop(reflImg, 0);
 
@@ -1976,6 +2041,7 @@ namespace DewDock.UI
             sp.Children.Add(AppleTheme.MakeActionRow("🛡", "以管理员身份运行", "Ctrl+Shift", () => { closePop(); LaunchItem(item, true, true); }, accent: true));
             sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
             sp.Children.Add(AppleTheme.MakeActionRow("⤒", "置顶到第 1 位", "", () => { closePop(); MoveAppToTop(item.Name); }));
+            sp.Children.Add(AppleTheme.MakeActionRow("📌", "固定到左侧常驻", "", () => { closePop(); SetLeftPinnedApp2(!string.IsNullOrEmpty(item.FullPath) ? item.FullPath : item.Name); }));
             sp.Children.Add(AppleTheme.MakeActionRow("←", "向左移一位", "", () => { closePop(); MoveVisibleAppBy(item.Name, -1); }));
             sp.Children.Add(AppleTheme.MakeActionRow("→", "向右移一位", "", () => { closePop(); MoveVisibleAppBy(item.Name, +1); }));
             sp.Children.Add(AppleTheme.MakeActionRow("★", "图标排序", "", () => { closePop(); OpenOrderManager(); }));
@@ -1984,6 +2050,7 @@ namespace DewDock.UI
             sp.Children.Add(AppleTheme.MakeActionRow("👁", "仅在启动台显示", "", () => { closePop(); DemoteCommonItemToArchive(item, removeFromGroups: false); }));
             if (!string.IsNullOrEmpty(item.FullPath))
             {
+                sp.Children.Add(AppleTheme.MakeActionRow("⊞", "固定到「开始」菜单", "", () => { closePop(); NativeWin32.TryPinToStartMenu(item.FullPath); }));
                 sp.Children.Add(AppleTheme.MakeActionRow("📂", "打开文件位置", "", () => { closePop(); try { Process.Start("explorer.exe", "/select,\"" + item.FullPath + "\""); } catch { } }));
                 sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
                 sp.Children.Add(AppleTheme.MakeActionRow("🗑", "删除图标", "", () => { closePop(); PromptDeleteItem(item); }, danger: true));
@@ -2000,6 +2067,7 @@ namespace DewDock.UI
 
         public void OpenOrderManager()
         {
+            foreach (var a in _allDiscoveredApps) EnsureItemIcon(a);
             var dlg = new OrderManagerWindow(_allDiscoveredApps, _hiddenApps, _newApps, Config.VisibleCount, (newOrder, newHidden) =>
             {
                 _customOrder = newOrder; _hiddenApps = newHidden; _newApps.Clear();

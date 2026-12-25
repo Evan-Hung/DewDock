@@ -714,6 +714,26 @@ namespace DewDock.Core
 
         public static bool IsAutoStartEnabled()
         {
+            try
+            {
+                using (var rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false))
+                {
+                    if (rk != null && rk.GetValue("DewDock") != null) return true;
+                }
+            }
+            catch { }
+            try
+            {
+                var psi = new ProcessStartInfo("schtasks.exe", "/Query /TN \"DewDock_FastBoot\"")
+                {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                using (var p = Process.Start(psi))
+                {
+                    if (p != null) { p.WaitForExit(1500); if (p.ExitCode == 0) return true; }
+                }
+            }
+            catch { }
             string startup = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
             return File.Exists(Path.Combine(startup, "DewDock.lnk"));
         }
@@ -724,20 +744,85 @@ namespace DewDock.Core
             {
                 string startup = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
                 string lnkPath = Path.Combine(startup, "DewDock.lnk");
+                // Remove slow legacy Startup folder shortcut (always runs last after Windows serialization delay)
+                try { if (File.Exists(lnkPath)) File.Delete(lnkPath); } catch { }
+
                 if (!enable)
                 {
-                    if (File.Exists(lnkPath)) File.Delete(lnkPath);
+                    try
+                    {
+                        using (var rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                        {
+                            if (rk != null) rk.DeleteValue("DewDock", false);
+                        }
+                    }
+                    catch { }
+                    RunHidden("schtasks.exe", "/Delete /F /TN \"DewDock_FastBoot\"", 2000);
                     return;
                 }
-                Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-                dynamic shell = Activator.CreateInstance(shellType);
-                dynamic sc = shell.CreateShortcut(lnkPath);
-                sc.TargetPath = exePath;
-                sc.WorkingDirectory = Path.GetDirectoryName(exePath);
-                sc.Description = "DewDock Floating Reflection Dock & Desktop Clock";
-                sc.Save();
+
+                // 1) Zero-delay Task Scheduler logon task (launches immediately at logon ahead of Startup folder)
+                bool taskOk = RunHidden("schtasks.exe", "/Create /F /TN \"DewDock_FastBoot\" /SC ONLOGON /TR \"\\\"" + exePath + "\\\"\"", 3000);
+
+                // 2) HKCU\Run fallback (only if scheduled task creation failed, so DewDock never double-spawns)
+                try
+                {
+                    using (var rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                    {
+                        if (rk != null)
+                        {
+                            if (taskOk) rk.DeleteValue("DewDock", false);
+                            else rk.SetValue("DewDock", "\"" + exePath + "\"");
+                        }
+                    }
+                }
+                catch { }
             }
             catch { }
+        }
+
+        private static bool RunHidden(string file, string args, int timeoutMs)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(file, args)
+                {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                using (var p = Process.Start(psi))
+                {
+                    if (p != null) { p.WaitForExit(timeoutMs); return p.ExitCode == 0; }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool TryPinToStartMenu(string filePath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return false;
+                Type shType = Type.GetTypeFromProgID("Shell.Application");
+                if (shType == null) return false;
+                dynamic sh = Activator.CreateInstance(shType);
+                dynamic ns = sh.NameSpace(Path.GetDirectoryName(filePath));
+                if (ns == null) return false;
+                dynamic item = ns.ParseName(Path.GetFileName(filePath));
+                if (item == null) return false;
+                foreach (dynamic v in item.Verbs())
+                {
+                    string name = ((string)v.Name ?? "").Replace("&", "");
+                    if (name.IndexOf("开始", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        name.IndexOf("Pin to Start", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        v.DoIt();
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
         }
 
         public static void EnsureFirstRunBackup(string backupDir)

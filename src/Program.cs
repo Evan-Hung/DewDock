@@ -12,6 +12,7 @@ namespace DewDock
         [STAThread]
         public static void Main(string[] args)
         {
+            try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.AboveNormal; } catch { }
             string exeDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
             // If launched from dist\ or bin\, root is parent; otherwise exeDir itself
             string folderName = Path.GetFileName(exeDir);

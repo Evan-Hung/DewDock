@@ -1534,9 +1534,10 @@ namespace DewDock.UI
                 }
 
                 if (!onDock)
-                    sp.Children.Add(AppleTheme.MakeActionRow("⬆", "显示到 Dock", "", () => { closePop(); _dock.PromoteArchiveItemToDock(item); RebuildSections(); }, accent: true));
+                    sp.Children.Add(AppleTheme.MakeActionRow("⬆", "固定到 Dock 栏", "", () => { closePop(); _dock.PromoteArchiveItemToDock(item); RebuildSections(); }, accent: true));
                 else
                     sp.Children.Add(AppleTheme.MakeActionRow("⬇", "仅在启动台显示", "", () => { closePop(); _dock.DemoteCommonItemToArchive(item, removeFromGroups: false); RebuildSections(); }));
+                sp.Children.Add(AppleTheme.MakeActionRow("📌", "固定到 Dock 左侧常驻", "", () => { closePop(); _dock.SetLeftPinnedApp2(!string.IsNullOrEmpty(item.FullPath) ? item.FullPath : item.Name); RebuildSections(); }));
             }
 
             if (!string.IsNullOrEmpty(item.FullPath))
@@ -1549,6 +1550,7 @@ namespace DewDock.UI
                     if (_dock.PromptRenameItem(item, this)) RebuildSections();
                     _suppressAutoClose = false;
                 }));
+                sp.Children.Add(AppleTheme.MakeActionRow("⊞", "固定到「开始」菜单", "", () => { closePop(); NativeWin32.TryPinToStartMenu(item.FullPath); }));
                 sp.Children.Add(AppleTheme.MakeActionRow("📂", "打开文件位置", "", () =>
                 { closePop(); SafeClose(); try { Process.Start("explorer.exe", "/select,\"" + item.FullPath + "\""); } catch { } }));
                 sp.Children.Add(new Rectangle { Height = 1, Fill = AppleTheme.SubtleLine, Margin = new Thickness(6, 3, 6, 3) });
