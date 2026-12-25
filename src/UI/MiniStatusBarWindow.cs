@@ -47,7 +47,7 @@ namespace DewDock.UI
             Background = Brushes.Transparent;
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
-            Topmost = true;
+            Topmost = false;
             ShowActivated = false;
             SizeToContent = SizeToContent.WidthAndHeight;
             FontFamily = AppleTheme.FontCN;
@@ -57,9 +57,22 @@ namespace DewDock.UI
 
             if (previewOnly) return;
 
-            Loaded += (s, e) => PositionTopRight();
+            SourceInitialized += OnSourceInitialized;
+            Loaded += (s, e) =>
+            {
+                PositionTopRight();
+                NativeWin32.PinWindowToDesktopBottom(new WindowInteropHelper(this).Handle);
+            };
             _pollTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(15) };
-            _pollTimer.Tick += (s, e) => UpdateLiveStatus();
+            _pollTimer.Tick += (s, e) =>
+            {
+                UpdateLiveStatus();
+                if (IsVisible && WindowState == WindowState.Minimized)
+                {
+                    WindowState = WindowState.Normal;
+                    NativeWin32.PinWindowToDesktopBottom(new WindowInteropHelper(this).Handle);
+                }
+            };
             _pollTimer.Start();
             UpdateLiveStatus();
         }
@@ -203,6 +216,26 @@ namespace DewDock.UI
                 PositionTopRight();
             }
             catch { }
+        }
+
+        private void OnSourceInitialized(object sender, EventArgs e)
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            HwndSource src = HwndSource.FromHwnd(hwnd);
+            if (src != null) src.AddHook(WndProc);
+            NativeWin32.PinWindowToDesktopBottom(hwnd);
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == NativeWin32.WM_WINDOWPOSCHANGING)
+            {
+                var wp = (NativeWin32.WINDOWPOS)Marshal.PtrToStructure(lParam, typeof(NativeWin32.WINDOWPOS));
+                wp.hwndInsertAfter = NativeWin32.HWND_BOTTOM;
+                wp.flags |= NativeWin32.SWP_NOACTIVATE;
+                Marshal.StructureToPtr(wp, lParam, true);
+            }
+            return IntPtr.Zero;
         }
 
         public void RenderStandalonePreview(string outPng)
