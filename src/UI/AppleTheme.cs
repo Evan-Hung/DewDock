@@ -97,8 +97,12 @@ namespace DewDock.UI
         public static void ApplySoftTypography(DependencyObject root)
         {
             if (root == null) return;
-            TextOptions.SetTextFormattingMode(root, TextFormattingMode.Ideal);
-            TextOptions.SetTextRenderingMode(root, TextRenderingMode.ClearType);
+            // On transparent WPF layered windows (AllowsTransparency=True), ClearType subpixel AA falls back to aliased fringes on 24" 1080p monitors.
+            // Display formatting + Grayscale AA + UseLayoutRounding produces razor-sharp, zero-jag text on all 1080p/2K/4K displays!
+            TextOptions.SetTextFormattingMode(root, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(root, TextRenderingMode.Grayscale);
+            var fe = root as FrameworkElement;
+            if (fe != null) fe.UseLayoutRounding = true;
         }
 
         public static void ApplyThinScrollbar(ScrollViewer sv)

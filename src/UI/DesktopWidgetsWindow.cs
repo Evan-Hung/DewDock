@@ -495,8 +495,8 @@ namespace DewDock.UI
 
             var rootCanvas = new Canvas { Width = 132, Height = 132, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 
-            // Static dial face cached as a single bitmap -> 0% redraw cost on every second tick!
-            var staticDial = new Canvas { Width = 132, Height = 132, CacheMode = new BitmapCache() };
+            // Static dial face cached at 2x scale -> crisp anti-aliased numerals on 1080p/2K/4K with 0% redraw cost!
+            var staticDial = new Canvas { Width = 132, Height = 132, CacheMode = new BitmapCache { RenderAtScale = 2.0, SnapsToDevicePixels = false } };
             var face = new Ellipse
             {
                 Width = 130, Height = 130,

@@ -18,7 +18,9 @@ if /i not "%~1"=="--no-run" taskkill /F /IM DewDock.exe >nul 2>&1
 echo [DewDock] Compiling native 64-bit WPF binary...
 set "ICON_ARG="
 if exist "%ROOT%assets\DewDock.ico" set "ICON_ARG=/win32icon:"%ROOT%assets\DewDock.ico""
-"%CSC%" /nologo /target:winexe /optimize+ /platform:x64 %ICON_ARG% ^
+set "MANIFEST_ARG="
+if exist "%ROOT%assets\DewDock.manifest" set "MANIFEST_ARG=/win32manifest:"%ROOT%assets\DewDock.manifest""
+"%CSC%" /nologo /target:winexe /optimize+ /platform:x64 %ICON_ARG% %MANIFEST_ARG% ^
   /out:"%OUT%" ^
   /reference:"%WPF%\PresentationFramework.dll" ^
   /reference:"%WPF%\PresentationCore.dll" ^

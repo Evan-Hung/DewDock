@@ -1627,6 +1627,7 @@ namespace DewDock.UI
                     ?? GetLaunchpadArchiveApps().FirstOrDefault(a => string.Equals(a.Name, spec, StringComparison.OrdinalIgnoreCase));
                 if (match != null)
                 {
+                    EnsureItemIcon(match);
                     _activePinnedSlot2Name = match.Name;
                     return new DockItemData { Name = match.Name, DisplayName = match.DisplayName, FullPath = match.FullPath, SpecialAction = "PINNED2_CUSTOM", Icon = match.Icon };
                 }
@@ -1652,6 +1653,7 @@ namespace DewDock.UI
             _customOrder = _allDiscoveredApps.Select(a => a.Name).ToList();
 
             var pin2 = ResolveLeftPinnedSlot2(taskmgrExe);
+            EnsureItemIcon(pin2);
             foreach (var it in new[] {
                 new DockItemData { Name = "文件资源管理器", FullPath = explorerExe, SpecialAction = "EXPLORER", Icon = ShellIconHelper.GetHighResIcon(explorerExe, 256) },
                 pin2
@@ -1858,14 +1860,13 @@ namespace DewDock.UI
             var iconGroup = new TransformGroup(); iconGroup.Children.Add(iconScale); iconGroup.Children.Add(iconShift);
             slot.Tag = Tuple.Create(iconScale, iconShift, item.Label);
 
-            // Zero live per-icon DropShadowEffect shader + BitmapCache -> butter-smooth 60-144 FPS hover & scroll!
+            // Zero live per-icon DropShadowEffect shader + Fant multi-tap downsampling -> razor-sharp anti-aliased icons on 24" 1080p & 2K/4K + smooth 60-144 FPS!
             var mainImg = new Image
             {
                 Source = item.Icon, Width = sz, Height = sz, Stretch = Stretch.Uniform,
-                RenderTransformOrigin = new Point(0.5, 0.85), RenderTransform = iconGroup,
-                CacheMode = new BitmapCache()
+                RenderTransformOrigin = new Point(0.5, 0.85), RenderTransform = iconGroup
             };
-            RenderOptions.SetBitmapScalingMode(mainImg, BitmapScalingMode.Linear);
+            RenderOptions.SetBitmapScalingMode(mainImg, BitmapScalingMode.Fant);
             outMainImg = mainImg;
             stack.Children.Add(mainImg);
 
@@ -1898,7 +1899,7 @@ namespace DewDock.UI
             };
             if (softRefl)
                 reflImg.Effect = new BlurEffect { Radius = 1.8, KernelType = KernelType.Gaussian };
-            RenderOptions.SetBitmapScalingMode(reflImg, BitmapScalingMode.Linear);
+            RenderOptions.SetBitmapScalingMode(reflImg, BitmapScalingMode.Fant);
             outReflImg = reflImg;
             Canvas.SetLeft(reflImg, 0);
             Canvas.SetTop(reflImg, 0);
@@ -1926,7 +1927,7 @@ namespace DewDock.UI
                 Width = sz, Height = reflH, Margin = new Thickness(0, 1, 0, 0), ClipToBounds = true, IsHitTestVisible = false,
                 OpacityMask = reflMask
             };
-            if (softRefl) reflClip.CacheMode = new BitmapCache();
+            if (softRefl) reflClip.CacheMode = new BitmapCache { RenderAtScale = 2.0, SnapsToDevicePixels = false };
             reflClip.Children.Add(reflImg);
             stack.Children.Add(reflClip);
             slot.Children.Add(stack);
