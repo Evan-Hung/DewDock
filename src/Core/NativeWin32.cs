@@ -597,7 +597,8 @@ namespace DewDock.Core
                 {
                     cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA)),
                     hWnd = FindWindow("Shell_TrayWnd", null),
-                    lParam = (IntPtr)(enable ? 1 : 0)
+                    // ABS_AUTOHIDE (1) | ABS_ALWAYSONTOP (2) = 3; keeping ABS_ALWAYSONTOP prevents Win11 taskbar from dropping behind maximized windows!
+                    lParam = (IntPtr)(enable ? 3 : 2)
                 };
                 SHAppBarMessage(0x0000000A, ref abd); // ABM_SETSTATE
                 // Win11 multi-monitor fix: ensure every secondary taskbar keeps HWND_TOPMOST so bottom-edge hover slides it out over maximized windows!
